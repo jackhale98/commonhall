@@ -103,8 +103,8 @@ export interface OSSession {
   identifier: string;
   name: string;
   classification?: string;
-  start_date?: string;
-  end_date?: string;
+  start_date?: string | null;
+  end_date?: string | null;
 }
 
 export interface OSJurisdiction extends OSJurisdictionRef {
@@ -133,13 +133,31 @@ export function stateJurisdiction(state: string): string {
   return `ocd-jurisdiction/country:us/state:${code}/government`;
 }
 
-/** Pick the session that is current on `today`, falling back to the latest one. */
+/**
+ * Pick the session that is current on `today`, falling back to the latest one.
+ *
+ * Regular sessions only, when a state lists any: Open States classifies them as
+ * "primary", or "regular" in Texas, or leaves the field empty. A session without an
+ * end date counts as current only while it is the latest to have started: Missouri's
+ * 2018 session never got an end date, and an undated session (Alaska's 27th,
+ * Tennessee's 106th) is never current, so neither can hold a state on a years-old
+ * session.
+ */
 export function currentSession(sessions: OSSession[], today = new Date()): OSSession | undefined {
   const iso = today.toISOString().slice(0, 10);
-  const regular = sessions.filter((s) => !s.classification || s.classification === 'primary');
+  const regular = sessions.filter(
+    (s) => !s.classification || s.classification === 'primary' || s.classification === 'regular',
+  );
   const pool = regular.length > 0 ? regular : sessions;
-  const active = pool.filter((s) => (!s.start_date || s.start_date <= iso) && (!s.end_date || s.end_date >= iso));
   const byStart = (a: OSSession, b: OSSession) => (a.start_date ?? '').localeCompare(b.start_date ?? '');
+  const latestStart = pool
+    .map((s) => s.start_date ?? '')
+    .filter((d) => d && d <= iso)
+    .sort()
+    .at(-1);
+  const active = pool.filter(
+    (s) => s.start_date && s.start_date <= iso && (s.end_date ? s.end_date >= iso : s.start_date === latestStart),
+  );
   if (active.length > 0) return active.sort(byStart).at(-1);
   return [...pool].sort(byStart).at(-1);
 }

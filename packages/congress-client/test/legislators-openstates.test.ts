@@ -58,6 +58,98 @@ describe('Open States helpers', () => {
     expect(currentSession(sessions.slice(0, 1), new Date('2026-10-08'))?.identifier).toBe('2023');
   });
 
+  // Session records as Open States lists them (read from state_sessions, December 2026).
+  it('does not hold a state on an old session', () => {
+    const today = new Date('2026-12-17');
+    const tx = [
+      {
+        identifier: '87',
+        name: '87th Legislature (2021)',
+        classification: 'primary',
+        start_date: '2021-01-12',
+        end_date: '2021-05-31',
+      },
+      {
+        identifier: '89R',
+        name: '89th Legislature (2025)',
+        classification: 'regular',
+        start_date: '2025-01-14',
+        end_date: '2025-06-02',
+      },
+      {
+        identifier: '891',
+        name: '89th Legislature, 1st Called Session (2025)',
+        classification: 'special',
+        start_date: '2025-07-21',
+        end_date: '2025-08-15',
+      },
+      {
+        identifier: '90R',
+        name: '90th Legislature (2027)',
+        classification: 'regular',
+        start_date: '2027-01-12',
+        end_date: '2027-05-31',
+      },
+    ];
+    expect(currentSession(tx, today)?.identifier).toBe('90R');
+    expect(currentSession(tx, new Date('2025-03-01'))?.identifier).toBe('89R');
+    const mo = [
+      {
+        identifier: '2018',
+        name: '2018 Regular Session',
+        classification: 'primary',
+        start_date: '2017-12-01',
+        end_date: null,
+      },
+      {
+        identifier: '2026',
+        name: '2026 Regular Session',
+        classification: 'primary',
+        start_date: '2026-01-07',
+        end_date: '2026-05-15',
+      },
+      {
+        identifier: '2027',
+        name: '2027 Regular Session',
+        classification: 'primary',
+        start_date: '2027-01-06',
+        end_date: '2027-05-14',
+      },
+    ];
+    expect(currentSession(mo, today)?.identifier).toBe('2027');
+    const tn = [
+      {
+        identifier: '106',
+        name: '106th General Assembly',
+        classification: 'primary',
+        start_date: null,
+        end_date: null,
+      },
+      {
+        identifier: '114',
+        name: '114th General Assembly',
+        classification: 'primary',
+        start_date: '2025-01-14',
+        end_date: '2026-04-24',
+      },
+      {
+        identifier: '115',
+        name: '115th General Assembly',
+        classification: 'primary',
+        start_date: '2027-01-12',
+        end_date: '2027-04-25',
+      },
+    ];
+    expect(currentSession(tn, today)?.identifier).toBe('115');
+    // An open-ended session that is the latest to start is still current.
+    expect(
+      currentSession(
+        [{ identifier: '2027', name: '2027', classification: 'primary', start_date: '2027-01-06', end_date: null }],
+        new Date('2027-02-01'),
+      )?.identifier,
+    ).toBe('2027');
+  });
+
   it('sends the key as a header and spaces requests', async () => {
     const seenHeaders: string[] = [];
     const waits: number[] = [];

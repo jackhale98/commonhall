@@ -2489,3 +2489,32 @@ like) never fired. With no new agenda that week (Election Day), only the five we
 - **The check** now fails only when every *recent* agenda read (within the 14 days an
   agenda can still be revised) is too short: a changed layout shows on new agendas,
   while old short ones would otherwise be all there is to read in a quiet week.
+
+## 132. The current session for every state, and a size alarm that names its tables
+
+The database reached 450 MB in December 2026, above the 400 MB alarm and close to the
+free tier's 500 MB. The national state-bill load is what grew: 112,700 bills, up from
+74,400 in October. That load is almost finished (Open States lists about 121,800 bills
+for the sessions we follow), so pausing it would save little. Two things were wrong
+instead:
+
+- **Four states were on the wrong session.** `currentSession` kept only sessions
+  classified "primary", but Open States classifies Texas's as "regular" (only the 2021
+  one is "primary"), so Texas was held on its 87th Legislature: 10,000 bills from 2021.
+  It also counted a session with no end date as running for ever: Missouri's 2018
+  session has none, so Missouri was held on 2018 (2,342 bills). Alaska and Tennessee were
+  held on undated sessions with no bills. A regular session is now "primary", "regular"
+  or unclassified; an open-ended session is current only while it is the latest to have
+  started; an undated one is never current. Checked against every state's session list
+  on December 17, 2026: only these four change. When they move to their current session
+  the sync drops the old session's bills as it always has, keeping any that someone
+  follows or discusses (rule 5): about 12,000 rows. No extra Open States requests beyond
+  the normal first load of the new sessions, which are only starting.
+- **The size alarm only gave the total**, so nobody could see what was taking the space
+  without database access. It now keeps the ten largest tables (with their indexes) in
+  its status row and names the five largest in its error message, which the sync health
+  check prints.
+
+The longer-term fix for size is moving bulky, read-mostly public data (state bills and
+roll-call positions) to Cloudflare D1, which the Workers Paid plan includes with 5 GB of
+storage; that is the next decision.

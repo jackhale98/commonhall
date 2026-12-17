@@ -91,7 +91,9 @@ describe('database-only jobs', () => {
     await sql`select private.check_database_size(1)`;
     expect((await problems())['db-size']).toBe('last run failed');
     const [row] = await sql`select last_error from public.sync_state where job = 'db-size'`;
-    expect(row!.last_error).toMatch(/above the 1 MB limit/);
+    expect(row!.last_error).toMatch(/above the 1 MB limit\. Largest: \w+\.\w+ \d+ MB/);
+    const [size] = await sql`select cursor -> 'largest' as largest from public.sync_state where job = 'db-size'`;
+    expect((size!.largest as { table: string }[]).length).toBeGreaterThan(0);
     await sql`select private.check_database_size(100000)`;
     expect((await problems())['db-size']).toBeUndefined();
   });
