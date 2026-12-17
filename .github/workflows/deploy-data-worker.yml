@@ -1,0 +1,72 @@
+name: Deploy data Worker
+
+# Applies D1 migrations and deploys the data Worker (workers/data, docs/decisions.md
+# §133) to Cloudflare. Skips cleanly until CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID are configured (e.g. on a fresh fork).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workers/data/**'
+      - 'site/src/lib/state-filler.ts'
+      - '.github/workflows/deploy-data-worker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-data-worker
+  cancel-in-progress: false
+
+env:
+  WRANGLER: wrangler@4.172.1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    # Secrets are given only to the steps that use them (CLAUDE.md rule 8).
+    steps:
+      - name: Check configuration
+        id: config
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "Cloudflare secrets not configured; skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.config.outputs.skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.config.outputs.skip != 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - if: steps.config.outputs.skip != 'true'
+        name: Apply D1 migrations
+        working-directory: workers/data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes "$WRANGLER" d1 migrations apply commonhall-state --remote
+      - if: steps.config.outputs.skip != 'true'
+        name: Deploy the Worker
+        working-directory: workers/data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes "$WRANGLER" deploy
+      - if: steps.config.outputs.skip != 'true'
+        name: Set the ingest token
+        working-directory: workers/data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STATE_DATA_TOKEN: ${{ secrets.STATE_DATA_TOKEN }}
+        run: |
+          if [ -z "$STATE_DATA_TOKEN" ]; then
+            echo "STATE_DATA_TOKEN not configured; the Worker refuses writes until it is."
+          else
+            printf '%s' "$STATE_DATA_TOKEN" | npx --yes "$WRANGLER" secret put INGEST_TOKEN
+          fi

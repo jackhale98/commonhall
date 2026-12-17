@@ -23,6 +23,8 @@
     "packages/*/test-db/**/*.ts",
     "scripts/**/*.ts",
     "supabase/tests/**/*.ts",
+    "workers/*/src/**/*.ts",
+    "workers/*/test/**/*.ts",
     "vitest.config.ts"
   ],
   "exclude": ["node_modules", "site", "supabase/functions"]

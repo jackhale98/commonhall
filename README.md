@@ -276,6 +276,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
                                    │  API keys stay here
                                    ▼
                     Supabase Postgres (row-level security everywhere)
+                    + Cloudflare D1 behind a read-only Worker (state legislatures)
                       │                                    │
       Nightly site build (GitHub Actions)       Your browser (public, read-only key)
                       │                                    │
@@ -294,7 +295,10 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 - **Security by default.** API keys never reach the browser. The browser uses a
   public read-only key, and row-level security limits every table so people can
   only read public data and their own account.
-- **Free to run.** Everything fits the free tiers of GitHub and Supabase.
+- **Cheap to run.** The site and database fit the free tiers of GitHub and
+  Supabase. State legislature data (bills, histories, roll calls) is kept in
+  Cloudflare D1 behind a small Worker, on Cloudflare's $5-a-month Workers plan,
+  so the Supabase database stays under its 500 MB.
 
 | Scheduled job | Runs | What it does |
 | --- | --- | --- |

@@ -11,6 +11,7 @@
  *   SUPABASE_DB_URL=… npx tsx scripts/run-job.ts cambridge | cambridge-data
  *   SUPABASE_DB_URL=… npx tsx scripts/run-job.ts state-budget
  *   SUPABASE_DB_URL=… npx tsx scripts/run-job.ts federal-budget
+ *   SUPABASE_DB_URL=… STATE_DATA_URL=… STATE_DATA_TOKEN=… npx tsx scripts/run-job.ts copy-state-data
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -59,6 +60,10 @@ import {
   syncZoningAppeals,
   syncStateCourts,
   syncStates,
+  StateDataClient,
+  COPY_STATE_DATA_JOB,
+  copyStateData,
+  type CopyStateDataCursor,
   syncWorcester,
   worcesterPageFetcher,
   type BostonCursor,
@@ -128,7 +133,15 @@ async function main() {
         job: STATE_JOB,
         timeLimitMs,
         budgets: { [OPENSTATES_API]: budget },
-        run: (ctx) => syncStates(ctx, { client, pagesPerState: 1000 }),
+        run: (ctx) =>
+          syncStates(ctx, {
+            client,
+            pagesPerState: 1000,
+            stateData:
+              process.env.STATE_DATA_URL && process.env.STATE_DATA_TOKEN
+                ? new StateDataClient({ baseUrl: process.env.STATE_DATA_URL, token: process.env.STATE_DATA_TOKEN })
+                : undefined,
+          }),
       });
       console.log(JSON.stringify({ status: result.status, rowsWritten: result.rowsWritten }));
       if (result.status === 'error') process.exit(1);
@@ -278,9 +291,20 @@ async function main() {
       });
       console.log(JSON.stringify({ status: result.status, rowsWritten: result.rowsWritten }));
       if (result.status === 'error') process.exit(1);
+    } else if (job === 'copy-state-data') {
+      const { STATE_DATA_URL: baseUrl, STATE_DATA_TOKEN: token } = process.env;
+      if (!baseUrl || !token) throw new Error('Set STATE_DATA_URL and STATE_DATA_TOKEN');
+      const result = await runJob<CopyStateDataCursor>({
+        sql,
+        job: COPY_STATE_DATA_JOB,
+        timeLimitMs,
+        run: (ctx) => copyStateData(ctx, new StateDataClient({ baseUrl, token })),
+      });
+      console.log(JSON.stringify({ status: result.status, rowsWritten: result.rowsWritten, cursor: result.cursor }));
+      if (result.status === 'error' || !result.cursor?.done) process.exit(1);
     } else {
       throw new Error(
-        'Usage: run-job.ts <boston|worcester|state|state-courts|capital-plan|boston-zba|boston-311|city-budget|somerville|somerville-311|bristol|middletown-311|cambridge|cambridge-data|state-budget|federal-budget> [--minutes N] [--since YYYY-MM-DD]',
+        'Usage: run-job.ts <copy-state-data|boston|worcester|state|state-courts|capital-plan|boston-zba|boston-311|city-budget|somerville|somerville-311|bristol|middletown-311|cambridge|cambridge-data|state-budget|federal-budget> [--minutes N] [--since YYYY-MM-DD]',
       );
     }
   } finally {

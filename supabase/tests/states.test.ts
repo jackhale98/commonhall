@@ -3,6 +3,10 @@ import { CensusGeocoder, OpenStatesClient, RequestBudget, type FetchLike } from 
 import {
   OPENSTATES_API,
   STATE_JOB,
+  StateDataClient,
+  COPY_STATE_DATA_JOB,
+  copyStateData,
+  type CopyStateDataCursor,
   dailyBudget,
   findReps,
   runJob,
@@ -13,6 +17,8 @@ import {
 import { asUser, createUser } from './auth.ts';
 import { connect, reloadSeed } from './db.ts';
 import { fixtureJson } from './fake-congress.ts';
+import worker, { type Env } from '../../workers/data/src/index.ts';
+import { testDb } from '../../workers/data/test/sqlite.ts';
 
 const sql = connect() as unknown as Sql;
 afterAll(() => sql.end());
@@ -209,7 +215,31 @@ class FakeOpenStates {
   }
 }
 
-async function runState(api: FakeOpenStates, limit = 1000, states = ['TX', 'CA'], at = '2026-10-08T07:00:00Z') {
+/** The data Worker (workers/data) over SQLite, as the sync reaches it over HTTP. */
+function fakeDataWorker() {
+  const env: Env = { DB: testDb(), INGEST_TOKEN: 't'.repeat(40) };
+  let failing = false;
+  const fetch: FetchLike = async (url, init) =>
+    failing
+      ? new Response('down', { status: 503 })
+      : worker.fetch(new Request(url, init), env, { waitUntil: () => undefined });
+  const client = new StateDataClient({
+    baseUrl: 'https://data.example',
+    token: env.INGEST_TOKEN!,
+    fetch,
+    sleep: async () => undefined,
+  });
+  const db = (env.DB as ReturnType<typeof testDb>).raw;
+  return { client, db, fail: (on: boolean) => (failing = on) };
+}
+
+async function runState(
+  api: FakeOpenStates,
+  limit = 1000,
+  states = ['TX', 'CA'],
+  at = '2026-10-08T07:00:00Z',
+  stateData?: StateDataClient,
+) {
   const client = api.client(limit);
   return runJob<StateCursor>({
     sql,
@@ -217,7 +247,7 @@ async function runState(api: FakeOpenStates, limit = 1000, states = ['TX', 'CA']
     timeLimitMs: 60_000,
     budgets: { [OPENSTATES_API]: client.budget },
     log: () => undefined,
-    run: (ctx) => syncStates(ctx, { client, states, now: () => new Date(at) }),
+    run: (ctx) => syncStates(ctx, { client, states, now: () => new Date(at), stateData }),
   });
 }
 
@@ -457,6 +487,158 @@ describe('sync-state', () => {
     expect(rows.filter((r) => r.session === '90')).toHaveLength(2);
     await sql`delete from public.follows where user_id = ${user}`;
     await sql`delete from public.discussion_requests_anon where target_type = 'state_bill'`;
+  });
+
+  it('writes the same bills to the data Worker (D1), with parties on roll calls', async () => {
+    const data = fakeDataWorker();
+    const api = new FakeOpenStates();
+    api.sessions = { ma: '194', tx: '89' };
+    api.bills = { ma: [], tx: [] };
+    api.addBills('ma', 2);
+    api.addBills('tx', 3);
+    const ma = api.bills.ma![0]!;
+    ma.abstract = 'Relative to affordable housing.';
+    ma.votes = [
+      {
+        id: 'ocd-vote/ma-1',
+        motion_text: 'Passage',
+        start_date: '2026-06-01',
+        result: 'pass',
+        organization: { classification: 'lower' },
+        counts: [
+          { option: 'yes', value: 1 },
+          { option: 'no', value: 1 },
+        ],
+        votes: [
+          { option: 'yes', voter_name: 'd1', voter: { id: 'ocd-person/d1', name: 'd1' } },
+          { option: 'no', voter_name: 'r1', voter: { id: 'ocd-person/r1', name: 'r1' } },
+        ],
+      },
+    ];
+    for (const [id, party] of [
+      ['d1', 'Democratic'],
+      ['r1', 'Republican'],
+    ]) {
+      await sql`
+        insert into public.state_legislators (id, name, party, state, chamber, current)
+        values (${`ocd-person/${id}`}, ${id}, ${party}, 'MA', 'lower', true)`;
+    }
+
+    // The Worker is down: the run fails before the cursor moves, so nothing is skipped.
+    data.fail(true);
+    const failed = await runState(api, 1000, ['MA', 'TX'], '2026-10-08T07:00:00Z', data.client);
+    expect(failed.status).toBe('error');
+    data.fail(false);
+    await runState(api, 1000, ['MA', 'TX'], '2026-10-08T07:00:00Z', data.client);
+
+    const pg = (await sql<{ id: string }[]>`select id from public.state_bills order by id`).map((r) => r.id);
+    const d1 = data.db
+      .prepare('select id from state_bills order by id')
+      .all()
+      .map((r) => r.id);
+    expect(d1).toEqual(pg);
+    expect(data.db.prepare('select abstract from state_bills where id = ?').get(ma.id)).toEqual({
+      abstract: 'Relative to affordable housing.',
+    });
+    expect(data.db.prepare('select name, option, party from state_vote_positions order by seq').all()).toEqual([
+      { name: 'd1', option: 'yes', party: 'Democratic' },
+      { name: 'r1', option: 'no', party: 'Republican' },
+    ]);
+    expect(
+      data.db.prepare("select count(*) as n from state_bill_actions where bill_id like 'ocd-bill/tx-%'").get(),
+    ).toEqual({ n: 0 });
+
+    // A new Texas session drops the old one in both, keeping a bill someone follows.
+    const user = await createUser(sql);
+    await sql`insert into public.follows (user_id, target_type, target_id) values (${user}, 'state_bill', 'ocd-bill/tx-1')`;
+    api.sessions.tx = '90';
+    api.bills.tx = [];
+    api.addBills('tx', 1, 100);
+    await sql`update public.sync_state set cursor = jsonb_set(cursor, '{sessionsCheckedAt}', '"2026-01-01T00:00:00Z"') where job = ${STATE_JOB}`;
+    await runState(api, 1000, ['MA', 'TX'], '2026-10-09T07:00:00Z', data.client);
+    const tx = (db: 'pg' | 'd1') =>
+      db === 'pg'
+        ? sql<{ id: string }[]>`select id from public.state_bills where state = 'TX' order by id`.then((r) =>
+            r.map((x) => x.id),
+          )
+        : Promise.resolve(
+            data.db
+              .prepare("select id from state_bills where state = 'TX' order by id")
+              .all()
+              .map((r) => r.id),
+          );
+    expect(await tx('d1')).toEqual(await tx('pg'));
+    expect(await tx('d1')).toEqual(['ocd-bill/tx-1', 'ocd-bill/tx-100']);
+    await sql`delete from public.follows where user_id = ${user}`;
+  });
+
+  it('copies the stored state tables to the data Worker, resuming where it stopped', async () => {
+    const api = new FakeOpenStates();
+    api.sessions = { ma: '194', tx: '89' };
+    api.bills = { ma: [], tx: [] };
+    api.addBills('ma', 3);
+    api.addBills('tx', 30);
+    api.bills.ma![0]!.cosponsors = ['A Cosponsor'];
+    api.bills.ma![0]!.votes = [
+      {
+        id: 'ocd-vote/ma-9',
+        motion_text: 'Passage',
+        start_date: '2026-06-01',
+        result: 'pass',
+        organization: { classification: 'lower' },
+        counts: [{ option: 'yes', value: 1 }],
+        votes: [{ option: 'yes', voter_name: 'd1', voter: { id: 'ocd-person/d1', name: 'd1' } }],
+      },
+    ];
+    await sql`
+      insert into public.state_legislators (id, name, party, state, chamber, current)
+      values ('ocd-person/d1', 'd1', 'Democratic', 'MA', 'lower', true)`;
+    await runState(api, 1000, ['MA', 'TX']); // Postgres only, as before the move.
+
+    const data = fakeDataWorker();
+    const copy = (timeLimitMs: number) =>
+      runJob<CopyStateDataCursor>({
+        sql,
+        job: COPY_STATE_DATA_JOB,
+        timeLimitMs,
+        log: () => undefined,
+        run: (ctx) => copyStateData(ctx, data.client),
+      });
+    // Out of time at once: one batch of 25, then the cursor stops.
+    const first = await copy(1);
+    expect(first.cursor).toMatchObject({ copied: 25 });
+    expect(first.cursor?.done).toBeUndefined();
+    const rest = await copy(60_000);
+    expect(rest.cursor).toMatchObject({ copied: 33, done: true });
+
+    const table = async (pg: string, d1: string) => [
+      (await sql.unsafe(pg)).map((r) => ({ ...r })),
+      data.db
+        .prepare(d1)
+        .all()
+        .map((r) => ({ ...r })),
+    ];
+    const [pgBills, d1Bills] = await table(
+      'select id, title, latest_action_date::text as date from public.state_bills order by id',
+      'select id, title, latest_action_date as date from state_bills order by id',
+    );
+    expect(d1Bills).toEqual(pgBills);
+    const [pgKids, d1Kids] = await table(
+      `select (select count(*)::int from public.state_bill_sponsors) as s, (select count(*)::int from public.state_bill_actions) as a,
+              (select count(*)::int from public.state_vote_positions) as p`,
+      `select (select count(*) from state_bill_sponsors) as s, (select count(*) from state_bill_actions) as a,
+              (select count(*) from state_vote_positions) as p`,
+    );
+    expect(d1Kids).toEqual(pgKids);
+    expect(data.db.prepare('select party from state_vote_positions').all()).toEqual([{ party: 'Democratic' }]);
+
+    // Copying again from the start writes nothing.
+    await sql`update public.sync_state set cursor = '{}' where job = ${COPY_STATE_DATA_JOB}`;
+    expect((await copy(60_000)).rowsWritten).toBe(0);
+    // And a sync run afterwards writes nothing more to D1 for unchanged bills.
+    const before = data.db.prepare('select count(*) as n from state_bills').get();
+    await runState(api, 1000, ['MA', 'TX'], '2026-10-09T07:00:00Z', data.client);
+    expect(data.db.prepare('select count(*) as n from state_bills').get()).toEqual(before);
   });
 
   it('respects the daily request budget', async () => {

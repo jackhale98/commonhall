@@ -2518,3 +2518,47 @@ instead:
 The longer-term fix for size is moving bulky, read-mostly public data (state bills and
 roll-call positions) to Cloudflare D1, which the Workers Paid plan includes with 5 GB of
 storage; that is the next decision.
+
+## 133. State legislature data in Cloudflare D1, behind a read-only Worker
+
+The Supabase database is limited to 500 MB on the free tier and was at 450 MB in
+December 2026 (§132). The national state-bill load (about 120,000 bills, with
+Massachusetts and Connecticut histories and roll calls) is the bulk that grows, and
+reading it also caused the nightly build's statement timeouts. The maintainer took
+Cloudflare's Workers Paid plan ($5 a month), which includes D1 with 5 GB of storage,
+so the state legislature tables move there.
+
+- **What moves:** `state_bills`, `state_bill_sponsors`, `state_bill_actions`,
+  `state_votes` and `state_vote_positions`. Everything people write (accounts,
+  follows, discussions, feed events) and every other source stays in Supabase. No
+  foreign key ties user data to these tables: follows and discussions refer to a
+  state bill by its Open States id, so nothing can be orphaned by the move.
+- **Why D1 and not KV or R2:** the site queries these tables (a state's bills by
+  latest action with paging and a count, substring search, a legislator's sponsored
+  bills and votes, party unity). KV and R2 store whole values by name and would need
+  every list prebuilt and rewritten on each change.
+- **The Worker** (`workers/data`, at `data.commonhall.org`) serves public, read-only
+  JSON that matches what the PostgREST queries returned, cached at the edge for five
+  minutes and rate-limited to 120 uncached reads a minute per client IP (rule 7).
+  Writes come only from the state sync, through `/v1/ingest/...` with a bearer token
+  (`STATE_DATA_TOKEN`), which lives in GitHub, Supabase and Worker secrets, never in
+  the site (rule 2). D1 has no row-level security: the Worker is the boundary, and it
+  has no write path without the token.
+- **Writes stay idempotent (rule 4).** The Worker writes a bill only when a column
+  changed and replaces its children only when they differ, as `upsertIfChanged` did,
+  and ignores a bill older than the one it holds (Open States' `updated_at` only moves
+  forward), so the one-time copy and the hourly sync can run together. A failed write
+  fails the sync run before its cursor moves, and the next run writes the page again;
+  the failure reaches the health check through the `state` job (rule 6).
+- **Worked out at write time** because SQLite has no regular expressions: `filler`
+  (STATE_BILL_FILLER) and `notable` (the prebuilt-page rule of
+  `state_bills_prerender`). Each roll-call position carries the legislator's party
+  when it was stored, so party unity needs no join to Supabase. Search uses an FTS5
+  trigram index in place of `pg_trgm`.
+- **Old sessions** are dropped in D1 exactly as in Postgres: the sync sends the bills
+  people follow, discuss or asked to discuss, and those are kept (rule 5).
+- **In phases.** (1) The Worker is deployed, the sync writes to both databases, and
+  the "Copy state data to D1" workflow copies what Postgres holds. (2) The site and
+  its build read from the Worker. (3) The Postgres tables are dropped, and the
+  freshness and coverage checks read counts the sync records. Each phase ships on its
+  own, so the site keeps working throughout.

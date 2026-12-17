@@ -1,0 +1,35 @@
+name: Copy state data to D1
+
+# One-time copy of the state legislature tables from Supabase to the data Worker
+# (Cloudflare D1, docs/decisions.md §133), run by hand once the Worker is deployed.
+# Resumable: each run continues from the last bill copied, and a run that runs out of
+# time fails so it is clear another is needed. Safe to re-run: the Worker writes only
+# what changed. No upstream requests.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Minutes to run before stopping (it resumes next run)'
+        default: '300'
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Copy bills, sponsors, histories and roll calls
+        run: npm run job -- copy-state-data --minutes "$MINUTES"
+        env:
+          MINUTES: ${{ inputs.minutes }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          STATE_DATA_URL: https://data.commonhall.org
+          STATE_DATA_TOKEN: ${{ secrets.STATE_DATA_TOKEN }}

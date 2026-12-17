@@ -32,10 +32,15 @@ Every setting is also listed in one table in [configuration.md](configuration.md
 
 ## What you need
 
-Everything runs on free tiers:
+Everything but one piece runs on free tiers:
 
 - the GitHub repository (the site is served by GitHub Pages);
 - a free [Supabase](https://supabase.com) project (database, sign-in, scheduled jobs);
+- a [Cloudflare](https://cloudflare.com) account for the data Worker, which keeps
+  state legislature data in D1 ([decisions §133](decisions.md)). CommonHall uses the
+  $5-a-month Workers Paid plan. The free plan's daily D1 limits (100,000 rows written,
+  5 million read) are enough for a small fork but not for the first national load;
+  without a Worker, state bills stay in Supabase and its 500 MB fills sooner;
 - a free [Congress.gov API key](https://api.congress.gov/sign-up/) and a free
   [Open States API key](https://open.pluralpolicy.com/accounts/profile/);
 - recommended: a free SMTP provider (for example Resend or Brevo) for sign-in emails;
@@ -127,6 +132,9 @@ New repository secret). Repository secrets, not environment secrets:
 | `SUPABASE_DB_PASSWORD` | the database password | chosen when creating the project; reset under Project Settings → Database | Deploy Supabase |
 | `SUPABASE_DB_URL` | the **session pooler** connection string, password filled in (URL-encode any special characters in the password) | Connect (top of the dashboard) → Session pooler | Deploy Supabase (migrations), Backfill, Load council districts, Load Supreme Court Database |
 | `CONGRESS_API_KEY` | your Congress.gov key | the email from [api.congress.gov/sign-up](https://api.congress.gov/sign-up/) | Backfill |
+| `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with **Workers Scripts: Edit**, **D1: Edit** and **Workers Routes: Edit** on your account, and **Zone: DNS: Edit** for the site's zone (for `data.<domain>`) | Cloudflare dashboard → My Profile → API Tokens → Create Token | Deploy data Worker |
+| `CLOUDFLARE_ACCOUNT_ID` | your Cloudflare account id | Cloudflare dashboard → Workers & Pages → Account details | Deploy data Worker |
+| `STATE_DATA_TOKEN` | any long random string (`openssl rand -hex 32`); the same value goes in the Supabase function secret of that name (step 5) | you make it | Deploy data Worker (sets it on the Worker), Copy state data to D1 |
 
 **e. Variables** (same page → **Variables** tab → New repository variable). These
 are public by design: they are compiled into the site and visible to anyone.
@@ -159,6 +167,8 @@ Nothing that starts with `PUBLIC_` may ever hold a secret.
 | Load Supreme Court Database | monthly (3rd, 07:41 UTC) and manually | `SUPABASE_DB_URL` |
 | Load Middletown agendas | 11:37 UTC daily and manually | `SUPABASE_DB_URL` (installs `pdftotext`) |
 | Sync health | every 6 hours (01:13, 07:13, 13:13, 19:13 UTC) and manually | `SUPABASE_DB_URL`; optional `HEARTBEAT_URL` |
+| Deploy data Worker | push to `main` touching `workers/data/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (skips cleanly without them), `STATE_DATA_TOKEN` |
+| Copy state data to D1 | manually, once, after the first Worker deploy | `SUPABASE_DB_URL`, `STATE_DATA_TOKEN` |
 
 **Sync health** is how you hear that something broke. It fails when a job's last run
 failed, or a job is overdue, died mid-run or never ran (`private.sync_health()`;
@@ -230,6 +240,10 @@ npx supabase secrets set \
   for campaign finance. Without it `sync-finance` uses `CONGRESS_API_KEY`, which
   is also an api.data.gov key and works the same; a separate key only keeps the
   two hourly limits apart.
+- `STATE_DATA_URL` and `STATE_DATA_TOKEN`: the data Worker's address (e.g.
+  `https://data.commonhall.org`) and the `STATE_DATA_TOKEN` you set in GitHub. With
+  both set, `sync-state` also writes state legislature data to Cloudflare D1
+  ([decisions §133](decisions.md)); without them it writes to Postgres only.
 - Optional tuning: `FEC_HOURLY_CAP`, `SYNC_FEDERAL_RUN_CAP`, `SYNC_TIME_LIMIT_MS`,
   `OPENSTATES_DAILY_BUDGET`, `OPENSTATES_MIN_INTERVAL_MS`.
 

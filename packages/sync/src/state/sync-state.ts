@@ -36,6 +36,7 @@ import { upsertIfChanged, type AnySql, type Sql } from '../db.ts';
 import { toDate } from '../text.ts';
 import { hash, writeFeedEvents, type FeedEventRow } from '../federal/events.ts';
 import type { JobRun } from '../job.ts';
+import type { IngestItem, StateDataClient } from './state-data.ts';
 
 export const STATE_JOB = 'state';
 export const OPENSTATES_API = 'openstates';
@@ -144,6 +145,12 @@ export interface SyncStateOptions {
   pagesPerState?: number;
   /** Only these states (e.g. for a manual run). */
   states?: string[];
+  /**
+   * The data Worker (Cloudflare D1, docs/decisions.md §133): while state data moves
+   * there, each page is also written to it after Postgres. A failed write fails the run
+   * before the cursor moves, so the next run writes the page again.
+   */
+  stateData?: StateDataClient;
 }
 
 /** Budget for today: min(per-run cap, daily cap minus what was used today). */
@@ -363,7 +370,67 @@ function stateBillEvents(
   return events;
 }
 
-async function writeStateBills(sql: Sql, bills: OSBill[], filled: boolean): Promise<number> {
+/** The same page as the data Worker takes it: each bill, with its detail for first-class states. */
+export async function stateDataItems(sql: Sql, bills: OSBill[]): Promise<IngestItem[]> {
+  const items: IngestItem[] = [];
+  const firstClass: OSBill[] = [];
+  for (const bill of bills) {
+    const row = stateBillRow(bill);
+    if (!row) continue;
+    const item: IngestItem = { bill: row };
+    if (FIRST_CLASS_STATES.includes(row.state as string)) {
+      firstClass.push(bill);
+      const drop = ({ bill_id: _id, ...rest }: Record<string, unknown>) => rest;
+      if (bill.sponsorships) item.sponsors = stateBillSponsorRows(bill).map(drop);
+      if (bill.actions) item.actions = stateBillActionRows(bill).map(drop);
+    }
+    items.push(item);
+  }
+  // Roll calls carry each legislator's party, so the Worker can work out party unity.
+  const votes = new Map(
+    firstClass
+      .filter((b) => b.votes)
+      .map((b) => [b.id, stateVoteRows(b, jurisdictionToState(b.jurisdiction?.id ?? '')!)]),
+  );
+  const people = [
+    ...new Set([...votes.values()].flat().flatMap((v) => v.positions.map((p) => p.person_id as string | null))),
+  ].filter((id): id is string => Boolean(id));
+  const party = new Map(
+    people.length
+      ? (
+          await sql<{ id: string; party: string | null }[]>`
+          select id, party from public.state_legislators where id = any(${people}::text[])`
+        ).map((r) => [r.id, r.party])
+      : [],
+  );
+  for (const item of items) {
+    const list = votes.get(item.bill.id as string);
+    if (!list) continue;
+    item.votes = list.map(({ vote: { bill_id: _id, ...vote }, positions }) => ({
+      vote,
+      positions: positions.map(({ vote_id: _v, ...p }) => ({ ...p, party: party.get(p.person_id as string) ?? null })),
+    }));
+  }
+  return items;
+}
+
+/** Most bills sent to the data Worker in one request (its limit is 50). */
+const STATE_DATA_BATCH = 25;
+
+async function writeStateData(sql: Sql, stateData: StateDataClient | undefined, bills: OSBill[]): Promise<void> {
+  if (!stateData) return;
+  const items = await stateDataItems(sql, bills);
+  for (let i = 0; i < items.length; i += STATE_DATA_BATCH) {
+    await stateData.ingestBills(items.slice(i, i + STATE_DATA_BATCH));
+  }
+}
+
+async function writeStateBills(
+  sql: Sql,
+  bills: OSBill[],
+  filled: boolean,
+  stateData?: StateDataClient,
+): Promise<number> {
   const rows = bills.map(stateBillRow).filter((r): r is Record<string, unknown> => r !== null);
   if (rows.length === 0) return 0;
   const previous = new Map(
@@ -397,6 +464,7 @@ async function writeStateBills(sql: Sql, bills: OSBill[], filled: boolean): Prom
       written += await writeFeedEvents(tx, stateBillEvents(row, previous.get(row.id as string), filled));
     }
   });
+  await writeStateData(sql, stateData, bills);
   return written;
 }
 
@@ -446,7 +514,23 @@ export function billRound(first: string[], others: string[]): string[] {
   return Array.from({ length: n }, (_, i) => [first[i % first.length]!, others[i % others.length]!]).flat();
 }
 
-async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: StateCursor, now: Date): Promise<number> {
+/** Bills people follow, discuss or asked to discuss: never dropped with an old session (rule 5). */
+async function keptStateBills(sql: Sql): Promise<string[]> {
+  const rows = await sql<{ id: string }[]>`
+    select target_id as id from public.follows where target_type = 'state_bill'
+    union select target_id from public.discussions where target_type = 'state_bill'
+    union select target_id from public.discussion_requests where target_type = 'state_bill'
+    union select target_id from public.discussion_requests_anon where target_type = 'state_bill'`;
+  return rows.map((r) => r.id);
+}
+
+async function refreshSessions(
+  sql: Sql,
+  client: OpenStatesClient,
+  cursor: StateCursor,
+  now: Date,
+  stateData?: StateDataClient,
+): Promise<number> {
   const result = await client.jurisdictions();
   let written = 0;
   const sessions = { ...(cursor.sessions ?? {}) };
@@ -481,6 +565,7 @@ async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: State
              select 1 from public.discussion_requests_anon a where a.target_type = 'state_bill' and a.target_id = b.id)
         returning 1`;
       written += removed.length;
+      if (stateData) await stateData.dropOldSessions(state, session.identifier, await keptStateBills(sql));
       bills[state] = { session: session.identifier };
     }
     sessions[state] = session.identifier;
@@ -514,6 +599,7 @@ async function billPage(
   cursor: StateCursor,
   state: string,
   now: Date,
+  stateData?: StateDataClient,
 ): Promise<boolean> {
   const session = cursor.sessions![state]!;
   const bc: StateBillsCursor = { ...(cursor.bills?.[state] ?? { session }) };
@@ -550,7 +636,7 @@ async function billPage(
       await recordTotal(run.sql, state, session, result.pagination?.total_items);
       bc.totalAt = now.toISOString();
     }
-    run.rowsWritten += await writeStateBills(run.sql, result.results, false);
+    run.rowsWritten += await writeStateBills(run.sql, result.results, false, stateData);
     const oldest = result.results.at(-1)?.updated_at;
     done =
       result.results.length === 0 ||
@@ -574,7 +660,7 @@ async function billPage(
         sort: 'updated_desc',
         page: 1,
       });
-      run.rowsWritten += await writeStateBills(run.sql, newest.results, true);
+      run.rowsWritten += await writeStateBills(run.sql, newest.results, true, stateData);
       await recordTotal(run.sql, state, session, newest.pagination?.total_items);
       bc.totalAt = now.toISOString();
     }
@@ -587,7 +673,7 @@ async function billPage(
       page,
       include: FIRST_CLASS_STATES.includes(state) ? FIRST_CLASS_DETAIL : undefined,
     });
-    run.rowsWritten += await writeStateBills(run.sql, result.results, true);
+    run.rowsWritten += await writeStateBills(run.sql, result.results, true, stateData);
     const last = result.results.at(-1)?.updated_at;
     done = result.results.length === 0 || page >= (result.pagination?.max_page ?? 1);
     if (done) {
@@ -608,7 +694,7 @@ async function billPage(
 }
 
 export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOptions): Promise<StateCursor> {
-  const { client } = options;
+  const { client, stateData } = options;
   const now = options.now ?? (() => new Date());
   const cursor: StateCursor = structuredClone(run.cursor ?? {});
   const pagesPerState = options.pagesPerState ?? 60;
@@ -616,7 +702,7 @@ export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOpt
   try {
     const checked = cursor.sessionsCheckedAt ? new Date(cursor.sessionsCheckedAt).getTime() : 0;
     if (now().getTime() - checked > SESSIONS_EVERY_MS || !cursor.sessions) {
-      run.rowsWritten += await refreshSessions(run.sql, client, cursor, now());
+      run.rowsWritten += await refreshSessions(run.sql, client, cursor, now(), stateData);
       await run.checkpoint(cursor);
     }
     const order = (await stateOrder(run.sql, cursor, options.states)).filter((state) => cursor.sessions?.[state]);
@@ -646,7 +732,7 @@ export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOpt
       for (const state of round) {
         if (!busy(state)) continue;
         if (run.outOfTime() || client.budget.exhausted) return cursor;
-        const done = await billPage(run, client, cursor, state, now());
+        const done = await billPage(run, client, cursor, state, now(), stateData);
         pages.set(state, (pages.get(state) ?? 0) + 1);
         if (done) caughtUp.add(state);
       }

@@ -1,0 +1,28 @@
+# CommonHall's data Worker (docs/decisions.md §133). Deployed by
+# .github/workflows/deploy-data-worker.yml with a pinned Wrangler.
+name = "commonhall-data"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# A custom domain, so the Worker's edge cache works (it does not on workers.dev).
+routes = [{ pattern = "data.commonhall.org", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "commonhall-state"
+database_id = "a393af19-5e6f-43f7-90c6-2bd1b44ce103"
+migrations_dir = "migrations"
+
+# Reads per client IP: 120 a minute in each Cloudflare location (CLAUDE.md rule 7).
+# Cached responses don't count. A page makes a few reads at most.
+[[ratelimits]]
+name = "READ_LIMITER"
+namespace_id = "2001"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+[observability]
+enabled = true

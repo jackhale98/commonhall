@@ -14,6 +14,9 @@ Settings → Secrets and variables → Actions → Secrets. Private; workflows o
 | `SUPABASE_DB_PASSWORD` | for Deploy Supabase | `supabase-deploy.yml` | Database password; used by `supabase link` and `db push` |
 | `SUPABASE_DB_URL` | for Deploy Supabase, Backfill, Load council districts and Load Supreme Court Database | `supabase-deploy.yml` (migrations), `backfill.yml`, `load-districts.yml`, `load-scdb.yml` | Session pooler string (IPv4), port 5432; URL-encode special characters in the password |
 | `CONGRESS_API_KEY` | for Backfill | `backfill.yml` | Congress.gov key |
+| `CLOUDFLARE_API_TOKEN` | for Deploy data Worker | `deploy-data-worker.yml` | Workers Scripts, D1 and Workers Routes: Edit on the account; Zone DNS: Edit on the site's zone |
+| `CLOUDFLARE_ACCOUNT_ID` | for Deploy data Worker | `deploy-data-worker.yml` | Cloudflare account id |
+| `STATE_DATA_TOKEN` | for Deploy data Worker and Copy state data to D1 | `deploy-data-worker.yml`, `copy-state-data.yml` | The data Worker's ingest token; the same value as the Supabase secret |
 
 Deploy Supabase skips itself if any of its three secrets is missing. The token is
 used by `supabase link` and `supabase functions deploy`; `supabase db push`
@@ -65,6 +68,8 @@ Dashboard → Edge Functions → Secrets, or `supabase secrets set NAME=value`.
 | `SYNC_TIME_LIMIT_MS` | no | sync functions | 120000 |
 | `OPENSTATES_DAILY_BUDGET` | no | `sync-state` | 450 requests per UTC day |
 | `OPENSTATES_MIN_INTERVAL_MS` | no | `sync-state` | 1100 |
+| `STATE_DATA_URL` | for the data Worker | `sync-state` | e.g. `https://data.commonhall.org`; unset: Postgres only |
+| `STATE_DATA_TOKEN` | for the data Worker | `sync-state` | the GitHub secret of the same name |
 
 Provided by Supabase automatically: `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL`.

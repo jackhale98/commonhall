@@ -1,0 +1,7 @@
+{
+  "name": "@commonhall/data-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker serving state legislature data from D1 (docs/decisions.md §133). Deployed by .github/workflows/deploy-data-worker.yml."
+}
