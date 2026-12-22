@@ -41,6 +41,8 @@ export interface CapitalProject {
   year1: number;
   years_2_5: number;
   external_funds: number;
+  /** The day it was first missing from the plan (kept because people discuss it); null while in it. */
+  left_plan_on?: string | null;
 }
 
 export const CAPITAL_COLUMNS =

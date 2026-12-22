@@ -74,6 +74,8 @@ export interface ProjectView {
   /** "spent through FY26", for a whole-project funding bar. */
   spentText?: string;
   segments?: ReturnType<typeof fundingSegments>;
+  /** The day it was first missing from the plan; it keeps a page because people discuss it. */
+  leftPlanOn?: string | null;
 }
 
 export interface CapitalView {
@@ -133,8 +135,9 @@ export interface PlanSources {
 
 /** A multi-year Capital Plan (Boston's Analyze Boston data, Cambridge's open data) as the shared view. */
 export function bostonCapital(projects: CapitalProject[], cityKey: string, from: PlanSources = {}): CapitalView | null {
-  if (!projects.length) return null;
-  const first = projects[0]!;
+  const inPlan = projects.filter((p) => !p.left_plan_on);
+  const first = inPlan[0];
+  if (!first) return null;
   const yearLabel = first.first_year ? fy(first.first_year) : 'this year';
   // Without spending to date, the bar shows the year being adopted against the five-year total.
   const spending = from.spending !== false;
@@ -153,7 +156,7 @@ export function bostonCapital(projects: CapitalProject[], cityKey: string, from:
         url: 'https://data.boston.gov/dataset/capital-budget',
       },
     ],
-    boston: projects,
+    boston: inPlan,
     projects: projects.map((p) => ({
       id: `${cityKey}-${p.proj_id}`,
       title: p.name,
@@ -172,6 +175,7 @@ export function bostonCapital(projects: CapitalProject[], cityKey: string, from:
       years: [],
       spentText,
       segments: fundingSegments(p),
+      leftPlanOn: p.left_plan_on ?? null,
     })),
   };
 }
@@ -304,9 +308,9 @@ export function annualCapital(
   };
 }
 
-/** True when a project is in the newest budget (the list shows only those). */
+/** True when a project is in the newest plan or budget (lists and totals show only those). */
 export const inCurrentBudget = (p: ProjectView, view: CapitalView) =>
-  view.kind === 'plan' || p.years[0]?.label.startsWith(view.yearLabel) === true;
+  view.kind === 'plan' ? !p.leftPlanOn : p.years[0]?.label.startsWith(view.yearLabel) === true;
 
 export interface OperatingLine {
   kind: 'revenue' | 'spending';

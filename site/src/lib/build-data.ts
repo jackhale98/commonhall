@@ -1032,11 +1032,18 @@ export const loadCityOperating = memoByCity(async (city): Promise<OperatingSumma
 
 /** Capital projects: a multi-year plan (Boston) or annual budgets (Worcester); null without either. */
 export const loadCityCapital = memoByCity(async (city): Promise<CapitalView | null> => {
-  const [plan, docs, items] = await Promise.all([
+  const [plan, left, docs, items] = await Promise.all([
     selectAllOptional<CapitalProject>('capital_projects', {
       select: CAPITAL_COLUMNS,
       city: `eq.${city}`,
       order: 'total_budget.desc,proj_id.asc',
+    }),
+    // On its own, so a build before the column's migration still has the plan.
+    selectAllOptional<{ proj_id: string; left_plan_on: string }>('capital_projects', {
+      select: 'proj_id,left_plan_on',
+      city: `eq.${city}`,
+      left_plan_on: 'not.is.null',
+      order: 'proj_id.asc',
     }),
     selectAllOptional<CapitalDocument>('local_capital_documents', {
       select: 'fiscal_year,stage,title,source_url,plan_years,plan',
@@ -1050,10 +1057,12 @@ export const loadCityCapital = memoByCity(async (city): Promise<CapitalView | nu
       order: 'fiscal_year.desc,seq.asc',
     }),
   ]);
+  const leftOn = new Map(left.map((p) => [p.proj_id, p.left_plan_on]));
   if (plan.length)
     return bostonCapital(
       plan.map((p) => ({
         ...p,
+        left_plan_on: leftOn.get(p.proj_id) ?? null,
         total_budget: Number(p.total_budget),
         spent: Number(p.spent),
         year0: Number(p.year0),

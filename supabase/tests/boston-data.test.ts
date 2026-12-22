@@ -74,13 +74,14 @@ class FakeAnalyzeBoston {
   };
 }
 
-const runCapital = (api: FakeAnalyzeBoston) =>
+const runCapital = (api: FakeAnalyzeBoston, at = '2026-10-09T12:00:00Z') =>
   runJob<CapitalPlanCursor>({
     sql,
     job: CAPITAL_PLAN_JOB,
     timeLimitMs: 60_000,
     log: () => undefined,
-    run: (ctx) => syncCapitalPlan(ctx, { client: new AnalyzeBostonClient({ fetch: api.fetch }) }),
+    run: (ctx) =>
+      syncCapitalPlan(ctx, { client: new AnalyzeBostonClient({ fetch: api.fetch }), now: () => new Date(at) }),
   });
 
 const runZba = (api: FakeAnalyzeBoston) =>
@@ -129,6 +130,42 @@ describe('sync-capital-plan', () => {
     const third = await runCapital(api);
     expect(third.rowsWritten).toBe(1);
     expect(await sql`select proj_id from public.capital_projects`).toHaveLength(api.rows.length);
+  });
+
+  it('keeps a discussed project that left the plan, marked, until it returns', async () => {
+    const api = new FakeAnalyzeBoston();
+    await runCapital(api);
+    const all = api.rows;
+    const ids = (await sql<{ proj_id: string }[]>`select proj_id from public.capital_projects`).map((r) => r.proj_id);
+    const target = (proj: string) => `ma-boston-${proj}`;
+    await sql`
+      insert into public.discussions (id, target_type, target_id, title, prompt, jurisdiction)
+      values ('test-left-plan', 'capital_project', ${target(ids[0]!)}, 'About this project', 'A neutral question.', 'ma-boston')`;
+    const left = async () =>
+      sql`select proj_id, left_plan_on::text as day from public.capital_projects where left_plan_on is not null`;
+    try {
+      // A new plan without two projects: the discussed one stays, the other goes.
+      const recorded = (r: Record<string, unknown>) => Object.values(r).map(String);
+      api.rows = all.filter((r) => !recorded(r).includes(ids[0]!) && !recorded(r).includes(ids[1]!));
+      expect(api.rows).toHaveLength(all.length - 2);
+      api.pkg.resources[0]!.last_modified = '2027-08-01T00:00:00';
+      expect((await runCapital(api, '2027-08-02T12:00:00Z')).status).toBe('ok');
+      expect(await left()).toEqual([{ proj_id: ids[0], day: '2027-08-02' }]);
+      expect(await sql`select 1 from public.capital_projects`).toHaveLength(all.length - 1);
+
+      // The day stays the first one it was missing.
+      api.pkg.resources[0]!.last_modified = '2027-09-01T00:00:00';
+      expect((await runCapital(api, '2027-09-02T12:00:00Z')).rowsWritten).toBe(0);
+      expect(await left()).toEqual([{ proj_id: ids[0], day: '2027-08-02' }]);
+
+      // Back in the plan.
+      api.rows = all;
+      api.pkg.resources[0]!.last_modified = '2027-10-01T00:00:00';
+      await runCapital(api, '2027-10-02T12:00:00Z');
+      expect(await left()).toEqual([]);
+    } finally {
+      await sql`delete from public.discussions where id = 'test-left-plan'`;
+    }
   });
 
   it('keeps the stored plan when the table comes back empty', async () => {

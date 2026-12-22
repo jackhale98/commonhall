@@ -2,11 +2,13 @@
  * Boston's five-year Capital Plan from Analyze Boston ("capital-budget"): one row
  * per project with its total budget, what has been spent and what is planned for
  * the coming years. The city publishes a new plan once a year; a weekly run reads
- * the 300-odd rows and writes only what changed.
+ * the 300-odd rows and writes only what changed. A project that leaves the plan is
+ * kept only if people discuss it (capital-projects.ts).
  */
 import { checkKept, checkShape, datastoreResource, type AnalyzeBostonClient, type Shape } from '@civic/congress-client';
-import { upsertIfChanged } from '../db.ts';
 import type { JobRun } from '../job.ts';
+import { bostonToday } from './boston-311.ts';
+import { storeCapitalPlan } from './capital-projects.ts';
 
 export const CAPITAL_PLAN_JOB = 'capital-plan';
 export const CAPITAL_PLAN_DATASET = 'capital-budget';
@@ -109,7 +111,7 @@ export const CAPITAL_PLAN_SHAPE = {
 
 export async function syncCapitalPlan(
   run: JobRun<CapitalPlanCursor>,
-  options: { client: AnalyzeBostonClient },
+  options: { client: AnalyzeBostonClient; now?: () => Date },
 ): Promise<CapitalPlanCursor> {
   const pkg = await options.client.packageShow(CAPITAL_PLAN_DATASET);
   const resource = datastoreResource(pkg);
@@ -126,15 +128,8 @@ export async function syncCapitalPlan(
   const rows = records.map((r) => capitalProjectRow(r, plan, firstYear)).filter((r) => r !== null);
   checkKept('Capital Plan table', records.length, rows.length);
   if (rows.length === 0) throw new Error('Capital Plan: the table came back empty; keeping the stored plan');
-  for (const row of rows) {
-    if (await upsertIfChanged(run.sql, 'public.capital_projects', ['city', 'proj_id'], { city: BOSTON_KEY, ...row }))
-      run.rowsWritten++;
-  }
-  // Projects no longer in the plan.
-  const gone = await run.sql`
-    delete from public.capital_projects
-     where city = ${BOSTON_KEY} and proj_id <> all(${rows.map((r) => r.proj_id)}::text[]) returning 1`;
-  run.rowsWritten += gone.length;
+  const today = bostonToday(options.now?.() ?? new Date());
+  run.rowsWritten += await storeCapitalPlan(run.sql, BOSTON_KEY, rows, today);
   const unbalanced = unbalancedProjects(rows);
   run.log('capital-plan', {
     plan,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { bostonCapital, inCurrentBudget } from './city';
 import {
   budgetChange,
   budgetSummary,
@@ -39,6 +40,32 @@ describe('capital projects', () => {
     expect(capitalStage('Implementation Underway')).toBe(3);
     expect(capitalStage('Completed')).toBe(4);
     expect(capitalStage('Annual Program')).toBeNull();
+  });
+
+  it('keeps a project that left the plan out of its lists and totals', () => {
+    const project = (proj_id: string, left_plan_on: string | null) => ({
+      proj_id,
+      plan: left_plan_on ? 'FY26-30' : 'FY27-31',
+      first_year: left_plan_on ? 2026 : 2027,
+      department: null,
+      name: proj_id,
+      scope: null,
+      status: null,
+      neighborhood: null,
+      total_budget: left_plan_on ? 900 : 100,
+      spent: 0,
+      year0: 0,
+      year1: 0,
+      years_2_5: 0,
+      external_funds: 0,
+      left_plan_on,
+    });
+    const view = bostonCapital([project('gone', '2027-08-02'), project('here', null)], 'ma-boston')!;
+    // The plan is named after what is in it; the project that left still has its page.
+    expect(view.yearLabel).toBe('FY27');
+    expect(view.projects.map((p) => p.id)).toEqual(['ma-boston-gone', 'ma-boston-here']);
+    expect(view.projects.filter((p) => inCurrentBudget(p, view)).map((p) => p.id)).toEqual(['ma-boston-here']);
+    expect(view.boston!.map((p) => p.proj_id)).toEqual(['here']);
   });
 
   it('splits the total budget in time order, with the unscheduled rest last', () => {

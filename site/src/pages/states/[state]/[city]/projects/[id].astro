@@ -7,6 +7,7 @@ import { loadCityCapital, loadDiscussionsByTarget } from '../../../../../lib/bui
 import { CITY_LIST, idWithinCity, type City } from '../../../../../lib/cities';
 import type { CapitalView, ProjectView } from '../../../../../lib/city';
 import { formatMoney } from '../../../../../lib/finance';
+import { formatDate } from '../../../../../lib/format';
 import { cityHref } from '../../../../../lib/paths';
 
 /** One page per project, across every plan or budget we hold (a program funded every year keeps one page). */
@@ -53,6 +54,12 @@ const where = [p.department, p.area].filter(Boolean).join(' · ');
     {where && <p class="kicker">{where}</p>}
     <h1>{p.title}</h1>
     {p.description && <p class="lede scope">{p.description}</p>}
+    {p.leftPlanOn && (
+      <p>
+        No longer in the city’s capital plan as of {formatDate(p.leftPlanOn)}. The figures are the last ones the city
+        published.
+      </p>
+    )}
   </header>
 
   <DiscussionLink discussion={discussion} targetType="capital_project" targetId={p.id} />

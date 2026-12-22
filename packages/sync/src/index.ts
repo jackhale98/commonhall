@@ -1,5 +1,7 @@
 export * from './db.ts';
 export * from './job.ts';
+export * from './steps.ts';
+export * from './kept.ts';
 export * from './text.ts';
 export * from './rate-limit.ts';
 export * from './federal/bills.ts';
@@ -24,6 +26,7 @@ export * from './local/boston.ts';
 export * from './local/worcester.ts';
 export * from './local/worcester-budget.ts';
 export * from './local/capital-plan.ts';
+export * from './local/capital-projects.ts';
 export * from './local/zoning.ts';
 export * from './federal/finance.ts';
 export * from './federal/executive.ts';

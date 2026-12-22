@@ -123,7 +123,8 @@ new city is a sync plus an entry in `site/src/lib/cities.ts`, no page code
   decisions as totals by neighborhood (no archive of past cases by address).
 - The city budget: the operating budget by department and revenue by source, and
   the five-year Capital Plan by department, neighborhood and project, with a page
-  per project where people can ask for a discussion.
+  per project where people can ask for a discussion (a discussed project keeps its
+  page if it leaves the plan).
 
 **Worcester** (tabs: Overview, Council, Committees, Budget)
 

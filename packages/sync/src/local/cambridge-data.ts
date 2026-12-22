@@ -11,15 +11,18 @@
  *    fiscal year, summed on the portal per department, division and category (the
  *    files split each line by fund and object), the newest three years.
  *  - Capital budget (9chi-2ed3): the five-year plan, one row per project, year and
- *    fund; stored per project as Boston's plan is (this year, later years, total).
+ *    fund; stored per project as Boston's plan is (this year, later years, total). A
+ *    project that leaves the plan is kept only if people discuss it (capital-projects.ts).
  *
  * Zoning appeals (urfm-usws) are not loaded: the table has no hearing dates or
  * decisions, and few cases since 2025 (see docs/decisions.md).
  */
 import { REPORT_311_DAYS, checkKept, report311, type Day311, type SocrataClient } from '@civic/congress-client';
-import { upsertIfChanged, type Sql } from '../db.ts';
+import type { Sql } from '../db.ts';
 import type { JobRun } from '../job.ts';
+import { Steps } from '../steps.ts';
 import { addDays, bostonToday, storeReport311 } from './boston-311.ts';
+import { storeCapitalPlan } from './capital-projects.ts';
 
 export const CAMBRIDGE_DATA_JOB = 'cambridge-data';
 export const CAMBRIDGE_DATA_DOMAIN = 'data.cambridgema.gov';
@@ -302,7 +305,7 @@ export function cambridgeCapitalProjects(records: CambridgeCapitalRecord[]) {
   return [...byId.values()].filter((p) => p.name && p.total_budget > 0);
 }
 
-async function syncCapital(run: JobRun<CambridgeDataCursor>, client: SocrataClient) {
+async function syncCapital(run: JobRun<CambridgeDataCursor>, client: SocrataClient, now: Date) {
   const records = await client.all<CambridgeCapitalRecord>(
     CAMBRIDGE_DATASETS.capital,
     {
@@ -314,13 +317,8 @@ async function syncCapital(run: JobRun<CambridgeDataCursor>, client: SocrataClie
   const rows = cambridgeCapitalProjects(records);
   if (rows.length < 10)
     throw new Error(`Cambridge capital plan read as ${rows.length} projects; keeping the stored plan`);
-  let written = 0;
-  for (const row of rows)
-    if (await upsertIfChanged(run.sql, 'public.capital_projects', ['city', 'proj_id'], row)) written += 1;
-  const gone = await run.sql`
-    delete from public.capital_projects
-     where city = ${CITY} and proj_id <> all(${rows.map((r) => r.proj_id)}::text[]) returning 1`;
-  run.rowsWritten += written + gone.length;
+  const written = await storeCapitalPlan(run.sql, CITY, rows, bostonToday(now));
+  run.rowsWritten += written;
   run.log('cambridge-capital', { plan: rows[0]!.plan, projects: rows.length, written });
 }
 
@@ -330,18 +328,10 @@ export async function syncCambridgeData(
 ): Promise<CambridgeDataCursor> {
   const now = options.now?.() ?? new Date();
   // Each part stands alone: one failing (a renamed column) doesn't keep the others from updating.
-  const failures: string[] = [];
-  for (const [name, part] of [
-    ['311', () => sync311(run, options.client, now)],
-    ['budget', () => syncBudget(run, options.client)],
-    ['capital', () => syncCapital(run, options.client)],
-  ] as const) {
-    try {
-      await part();
-    } catch (error) {
-      failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  if (failures.length) throw new Error(failures.join('; '));
+  const steps = new Steps(run.log);
+  await steps.run('311', () => sync311(run, options.client, now));
+  await steps.run('budget', () => syncBudget(run, options.client));
+  await steps.run('capital', () => syncCapital(run, options.client, now));
+  steps.finish();
   return { checkedAt: now.toISOString() };
 }
