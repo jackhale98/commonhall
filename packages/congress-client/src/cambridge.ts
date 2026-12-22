@@ -288,6 +288,16 @@ function parseItemVote(roles: Map<string, string>): CambridgeItemVote | null {
   };
 }
 
+/** The nearest date in the two lines above `at` ("CONTINUED ON OCTOBER 20, 2026 @ 9:00 AM"), or null. */
+function dateAbove(lines: string[], at: number): string | null {
+  for (const l of [lines[at - 1], lines[at - 2]]) {
+    const m = /^(?:continued on )?([a-z]+ \d{1,2}, \d{4})(?:\s*@.*)?$/i.exec(l ?? '');
+    const date = m ? monthDayYear(m[1]!) : null;
+    if (date) return date;
+  }
+  return null;
+}
+
 /**
  * A council meeting's agenda or final actions from PrimeGov's web page. Items are
  * numbered within sections; an item is kept when it ends in a citation
@@ -303,6 +313,13 @@ export function parseCambridgeActions(html: string): CambridgeMeetingRecord {
   if (at < 0) {
     at = lines.findIndex((l, n) => /^(FINAL ACTIONS|AGENDA)$/i.test(l) && monthDayYear(lines[n + 1] ?? '') !== null);
     if (at >= 0) date = monthDayYear(lines[at + 1]!);
+  }
+  if (at < 0) {
+    // A meeting continued on another day prints its dates above the heading
+    // ("OCTOBER 19, 2026 @ 5:30 PM", "CONTINUED ON OCTOBER 20, 2026 @ 9:00 AM",
+    // "FINAL ACTIONS"): the nearest date above is the day these actions were taken.
+    at = lines.findIndex((l, n) => /^(FINAL ACTIONS|AGENDA)$/i.test(l) && dateAbove(lines, n) !== null);
+    if (at >= 0) date = dateAbove(lines, at);
   }
   if (at < 0) throw new ShapeError('Cambridge PrimeGov meeting page', ['no "AGENDA ●" or "FINAL ACTIONS ●" heading']);
   const heading = lines[at]!;

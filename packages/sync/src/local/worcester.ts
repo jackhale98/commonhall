@@ -6,9 +6,11 @@
  *    (nine or more councilors, five or more committees), so a changed layout can't
  *    empty the city; it fails loudly instead.
  *  - Meetings: the first run reads last year's and this year's archive; later
- *    runs read this year's archive and the upcoming list. Only City Council and
+ *    runs read this year's archive (last year's too in January and February, when
+ *    December's minutes are published) and the upcoming list. Only City Council and
  *    standing committee meetings are kept (PrimeGov also lists boards, school
  *    councils and commissions).
+ *  - The two are separate steps: one failing doesn't stop the other (steps.ts).
  */
 import { safeUrl } from '@civic/congress-client';
 import {
@@ -27,6 +29,8 @@ import {
 } from '@civic/congress-client';
 import { upsertIfChanged, type Sql } from '../db.ts';
 import type { JobRun } from '../job.ts';
+import { Steps } from '../steps.ts';
+import { archiveYears } from './archive-years.ts';
 import { meetingStart } from './boston.ts';
 
 export const WORCESTER_JOB = 'worcester';
@@ -167,20 +171,31 @@ export async function syncWorcester(
   const now = options.now ?? (() => new Date());
   const cursor: WorcesterCursor = { ...run.cursor };
 
-  const weekAgo = now().getTime() - 7 * 86_400_000;
-  if (!cursor.peopleAt || new Date(cursor.peopleAt).getTime() < weekAgo) {
+  const steps = new Steps(run.log);
+
+  await steps.run('councilors', async () => {
+    const weekAgo = now().getTime() - 7 * 86_400_000;
+    if (cursor.peopleAt && new Date(cursor.peopleAt).getTime() >= weekAgo) return;
     const { written } = await syncPeople(run.sql, options, run.log);
     run.rowsWritten += written;
     cursor.peopleAt = now().toISOString();
     await run.checkpoint(cursor);
-  }
+  });
+  await steps.run('meetings', () => syncMeetings(run, options, cursor, now()));
+  steps.finish();
+  return cursor;
+}
 
+async function syncMeetings(
+  run: JobRun<WorcesterCursor>,
+  options: SyncWorcesterOptions,
+  cursor: WorcesterCursor,
+  now: Date,
+): Promise<void> {
   const committees = await run.sql<{ name: string }[]>`
     select name from public.local_committees where city = ${WORCESTER}`;
-  const year = now().getUTCFullYear();
   const lists = await Promise.all([
-    ...(cursor.backfilled ? [] : [options.primegov.archived(year - 1)]),
-    options.primegov.archived(year),
+    ...archiveYears(now, { all: !cursor.backfilled }).map((year) => options.primegov.archived(year)),
     options.primegov.upcoming(),
   ]);
   const rows = [
@@ -207,7 +222,6 @@ export async function syncWorcester(
   cursor.backfilled = true;
   await run.checkpoint(cursor);
   run.log('meetings', { listed: rows.length, written });
-  return cursor;
 }
 
 /** Read a page of the city's website as text. */

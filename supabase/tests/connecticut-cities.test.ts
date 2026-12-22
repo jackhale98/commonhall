@@ -90,6 +90,14 @@ describe('sync-bristol', () => {
     expect(actions!.n).toBe(19);
   });
 
+  it('loads meetings when the council page cannot be read, and ends as failed', async () => {
+    const broken = await run('<main>redesigned</main>');
+    expect(broken.status).toBe('error');
+    expect(broken.reason).toMatch(/councilors: /);
+    const meetings = await sql`select 1 from public.local_meetings where city = 'ct-bristol'`;
+    expect(meetings.length).toBeGreaterThan(0);
+  });
+
   it('refuses a council page that reads short, keeping what it has', async () => {
     await run();
     await sql`update public.sync_state set cursor = cursor - 'peopleAt' where job = ${BRISTOL_JOB}`;

@@ -122,7 +122,8 @@ export function parseMiddletownCouncil(html: string): CityCouncilor[] {
   const out: CityCouncilor[] = [];
   for (const card of html.split(/<li class="widgetItem h-card">/).slice(1)) {
     const body = card.split(/<\/li>/)[0]!;
-    const rawName = /<h4[^>]*p-name[^>]*>([\s\S]*?)<\/h4>/.exec(body)?.[1];
+    // The name is the card's heading: h4 until December 2026, h3 since.
+    const rawName = /<h([1-6])[^>]*p-name[^>]*>([\s\S]*?)<\/h\1>/.exec(body)?.[2];
     if (!rawName) continue;
     const job = decode(/p-job-title">([\s\S]*?)<\/div>/.exec(body)?.[1] ?? '');
     if (/clerk/i.test(job)) continue;

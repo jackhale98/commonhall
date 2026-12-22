@@ -26,7 +26,10 @@ Neighborhoods and Budget tabs, and a tab appears only when there is data behind 
      portal for counts with SoQL (`$select`, `$group`) rather than reading requests.
    - **PrimeGov**, or a city website: follow `packages/sync/src/local/worcester.ts`.
      Keep the guards: refuse to replace good data with nothing (a minimum count),
-     and fail when nothing is recognized.
+     and fail when nothing is recognized. Give each part (councilors, meetings,
+     matters) its own step (`Steps`, `packages/sync/src/steps.ts`), so one page that
+     changes doesn't stop the rest; and before deleting anything people can follow or
+     discuss, ask `keptTargets` (`packages/sync/src/kept.ts`).
    - **Open data (CKAN)** such as 311 or zoning: follow `local/boston-311.ts` and
      `local/zoning.ts`; tables are keyed by city.
    - **IQM2** (`{client}.iqm2.com`) and Socrata open data: follow

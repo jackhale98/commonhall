@@ -23,6 +23,8 @@ class FakeLegistar {
   events = fixtureJson<Record<string, unknown>[]>('legistar/events.json');
   officeRecords = fixtureJson<Record<string, unknown>[]>('legistar/officerecords.json');
   requests: URL[] = [];
+  /** Paths Legistar refuses. */
+  refused: string[] = [];
 
   fetch: FetchLike = async (input) => {
     const url = new URL(input);
@@ -32,6 +34,7 @@ class FakeLegistar {
       new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     const since = /gt datetime'([^']+)'/.exec(url.searchParams.get('$filter') ?? '')?.[1];
     const after = (stamp: string) => !since || `${stamp}Z` > `${since}Z` || stamp > since;
+    if (this.refused.includes(path)) return new Response('Forbidden', { status: 403 });
     if (path === 'bodies') return json([{ BodyId: 138, BodyName: 'City Council' }]);
     if (path === 'officerecords') return json(this.officeRecords);
     if (path === 'matters') {
@@ -137,6 +140,29 @@ describe('sync-boston', () => {
 
     // First load: no feed events.
     expect(await sql`select * from public.feed_events`).toHaveLength(0);
+  });
+
+  it('loads meetings and matters when Legistar refuses the councilor list, and ends as failed', async () => {
+    const api = new FakeLegistar();
+    api.refused = ['officerecords'];
+    const refused = await run(api);
+    expect(refused.status).toBe('error');
+    expect(refused.reason).toMatch(/councilors: .*403/);
+    expect(await sql`select 1 from public.local_meetings`).toHaveLength(3);
+    expect(await sql`select 1 from public.local_matters where id = 'ma-boston-43547'`).toHaveLength(1);
+    // The health check reads the error; the progress of the other steps is kept.
+    const [state] = await sql<{ last_error: string; cursor: BostonCursor }[]>`
+      select last_error, cursor from public.sync_state where job = ${BOSTON_JOB}`;
+    expect(state!.last_error).toMatch(/councilors/);
+    expect(state!.cursor).toMatchObject({ filled: true, eventsFilled: true });
+
+    // A refused step doesn't stop the one before it either.
+    api.refused = ['events'];
+    const again = await run(api);
+    expect(again.reason).toMatch(/meetings: /);
+    expect(await sql`select 1 from public.local_officials`).toHaveLength(13);
+    api.refused = [];
+    expect((await run(api)).status).toBe('ok');
   });
 
   it('writes nothing on a quiet rerun, then emits events for a new action and a new matter', async () => {

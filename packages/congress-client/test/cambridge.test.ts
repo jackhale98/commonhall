@@ -173,6 +173,17 @@ describe('PrimeGov final actions', () => {
     ]);
   });
 
+  it('reads a meeting continued on another day: both dates above the heading (recorded October 2026)', () => {
+    // Regular meeting of October 19, continued on October 20, 2026 (PrimeGov meeting 2910); scripts,
+    // styles, image data and inline markup removed.
+    const record = parseCambridgeActions(cambridge('primegov-final-actions-continued.html'));
+    expect(record).toMatchObject({ kind: 'final actions', date: '2026-10-20', absent: [] });
+    expect(record.present).toHaveLength(9);
+    expect(record.present).toContain('Councillor Timothy R. Flaherty');
+    expect(record.items.length).toBeGreaterThan(5);
+    expect(record.items.some((i) => i.vote)).toBe(true);
+  });
+
   it('drops a late arrival’s time from the roll call', () => {
     expect(parseCambridgeActions(cambridge('primegov-final-actions.html')).present).toContain(
       'Councillor E. Denise Simmons',

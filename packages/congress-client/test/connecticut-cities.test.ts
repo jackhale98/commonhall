@@ -53,6 +53,16 @@ describe('Middletown council page', () => {
     expect(members.filter((m) => m.title === null).length).toBe(6);
   });
 
+  it('reads the cards whatever level their headings are (h3 since December 2026)', () => {
+    // The council directory of the page as it was on December 22, 2026.
+    const december = parseMiddletownCouncil(fixture('connecticut/middletown-council-2026-12.html'));
+    expect(december).toHaveLength(12);
+    expect(december[0]).toMatchObject({ id: 'ct-middletown-jeanette-blackwell', title: 'President', party: 'D' });
+    // The seat vacated in October has its new member.
+    expect(december.map((m) => m.id)).toContain('ct-middletown-mike-fallon');
+    expect(december.map((m) => m.id)).not.toContain('ct-middletown-grady-faulkner');
+  });
+
   it('makes ids from first and last names', () => {
     expect(councilorId('ct-middletown', 'Grady L. Faulkner Jr.')).toBe('ct-middletown-grady-faulkner');
     expect(councilorId('ct-bristol', 'Ellen Zoppo-Sassu')).toBe('ct-bristol-ellen-zoppo-sassu');

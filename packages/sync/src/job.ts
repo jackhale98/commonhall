@@ -193,7 +193,9 @@ export async function runJob<C extends Cursor>(options: RunJobOptions<C>): Promi
     await sql`
       update public.sync_state
          set last_error = ${message.slice(0, 2000)}, last_error_at = now(),
-             requests_used = ${total}, rows_written = ${ctx.rowsWritten}, updated_at = now()
+             requests_used = ${total}, rows_written = ${ctx.rowsWritten},
+             last_progress_at = case when ${ctx.rowsWritten} > 0 then now() else last_progress_at end,
+             updated_at = now()
        where job = ${job}`.catch(() => undefined);
     log('error', { error: message });
     return {

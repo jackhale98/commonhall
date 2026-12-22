@@ -254,6 +254,102 @@ describe('sync-cambridge', () => {
   });
 });
 
+describe('sync-cambridge, one part failing', () => {
+  /** The recorded October 5 meeting, plus others by id with the page each serves (null: refused). */
+  function withPages(pages: Record<number, { date: string; html: string | null }>) {
+    const from = sources();
+    const archived = from.primegov.archived;
+    const read: number[] = [];
+    from.primegov.archived = async (year) => {
+      const [october] = await archived(2026);
+      return year === 2026
+        ? [
+            october!,
+            ...Object.entries(pages).map(([id, p]) => ({
+              ...october!,
+              id: Number(id),
+              dateTime: p.date,
+              documentList: [{ ...october!.documentList[0]!, id: Number(id), templateId: Number(id) }],
+            })),
+          ]
+        : [];
+    };
+    from.primegov.http.getText = async (url: string) => {
+      const id = Number(new URL(url).searchParams.get('meetingTemplateId'));
+      read.push(id);
+      const page = pages[id];
+      if (page?.html === null) throw new Error('HTTP 500');
+      return page?.html ?? fixture('primegov-final-actions.html');
+    };
+    return { ...from, read };
+  }
+  const runWith = (from: ReturnType<typeof withPages>, at = '2026-11-01T12:00:00Z') =>
+    runJob<CambridgeCursor>({
+      sql,
+      job: CAMBRIDGE_JOB,
+      timeLimitMs: 60_000,
+      log: () => undefined,
+      run: (ctx) => syncCambridge(ctx, { ...from, now: () => new Date(at) }),
+    });
+  const down = '<html><body><p>Down for maintenance</p></body></html>';
+
+  it('skips a page it cannot read, loads the rest, names it, and tries it again', async () => {
+    const pages = {
+      2910: { date: '2026-10-20T09:00:00', html: down as string | null },
+      2912: { date: '2026-10-28T17:30:00', html: fixture('primegov-final-actions-special.html') },
+    };
+    const first = withPages(pages);
+    const result = await runWith(first);
+    expect(result.status).toBe('error');
+    expect(result.reason).toMatch(/2026-10-20 meeting \(PrimeGov 2910\)/);
+    expect([...first.read].sort()).toEqual([11925, 2910, 2912].sort());
+    const items = (id: number) => sql`select 1 from public.local_meeting_items where meeting_id = ${`${CITY}-pg${id}`}`;
+    expect((await items(2451)).length).toBeGreaterThan(0);
+    expect((await items(2912)).length).toBeGreaterThan(0);
+    // The 2025 archive still loads after it.
+    expect((await sql`select 1 from public.local_meetings where id = 'ma-cambridge-m4768'`).length).toBe(1);
+
+    // Only the skipped page is read again; the recorded continued meeting is what it serves now.
+    pages[2910].html = fixture('primegov-final-actions-continued.html');
+    const second = withPages(pages);
+    expect((await runWith(second)).status).toBe('ok');
+    expect(second.read).toEqual([2910]);
+    expect((await items(2910)).length).toBeGreaterThan(5);
+  });
+
+  it('stops after three unreadable pages: the portal is down, not one page odd', async () => {
+    const from = withPages(
+      Object.fromEntries([1, 2, 3, 4, 5].map((n) => [3000 + n, { date: `2026-10-2${n}T17:30:00`, html: null }])),
+    );
+    const result = await runWith(from);
+    expect(result.status).toBe('error');
+    expect(from.read.filter((id) => id > 3000)).toHaveLength(3);
+  });
+
+  it('still reads meetings when the councillor list fails, once councillors are known', async () => {
+    await run();
+    await sql`update public.sync_state set cursor = cursor - 'peopleAt' where job = ${CAMBRIDGE_JOB}`;
+    const from = withPages({
+      2912: { date: '2026-10-28T17:30:00', html: fixture('primegov-final-actions-special.html') },
+    });
+    from.iqm2.members = async () => {
+      throw new Error('HTTP 503');
+    };
+    const result = await runWith(from);
+    expect(result.reason).toMatch(/councillors: HTTP 503/);
+    expect(from.read).toEqual([2912]);
+  });
+
+  it('lists last year’s meetings in January, for results published after the new year', async () => {
+    await run();
+    const from = withPages({
+      2990: { date: '2026-12-21T17:30:00', html: fixture('primegov-final-actions-special.html') },
+    });
+    expect((await runWith(from, '2027-01-08T12:00:00Z')).status).toBe('ok');
+    expect(from.read).toEqual([2990]);
+  });
+});
+
 describe('sync-cambridge-data', () => {
   const now = new Date('2026-10-10T12:00:00Z');
   function socrata(capitalRows = 12) {
@@ -327,6 +423,20 @@ describe('sync-cambridge-data', () => {
     // Same project id in Boston: both kept, keyed by city.
     expect(await sql`select 1 from public.capital_projects where proj_id = '00100'`).toHaveLength(2);
     await sql`delete from public.capital_projects where city = 'ma-boston' and name = 'Boston project'`;
+  });
+
+  it('keeps a discussed project that left the plan, with the day it was first missing', async () => {
+    await runData(socrata(15));
+    await sql`
+      insert into public.discussion_requests_anon (client_id, target_type, target_id)
+      values (gen_random_uuid(), 'capital_project', 'ma-cambridge-00113')`;
+    expect((await runData(socrata(12))).status).toBe('ok');
+    const left = await sql`
+      select proj_id, left_plan_on::text as day from public.capital_projects
+       where city = ${CITY} and left_plan_on is not null`;
+    expect(left).toEqual([{ proj_id: '00113', day: '2026-10-10' }]);
+    expect(await sql`select 1 from public.capital_projects where city = ${CITY}`).toHaveLength(13);
+    await sql`delete from public.discussion_requests_anon where target_type = 'capital_project'`;
   });
 
   it('keeps the stored plan when the capital file reads short, and still updates the rest', async () => {

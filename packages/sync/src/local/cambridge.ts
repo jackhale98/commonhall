@@ -10,7 +10,12 @@
  *  - PrimeGov (cambridgema.primegov.com), since January 2026: council and committee
  *    meetings each run; for each council meeting, its "Final Actions" page (items,
  *    sponsors, results and roll calls) once published, its agenda before that.
- *    A page is read again only when the city republishes it.
+ *    A page is read again only when the city republishes it; last year's meetings are
+ *    listed too in January and February, while December's results are published.
+ *
+ * Councillors, PrimeGov and IQM2 are separate steps, and a PrimeGov page that can't be
+ * read is skipped: the rest still loads, and the job ends as failed, naming what didn't
+ * (steps.ts).
  *
  * Files are keyed by citation (POR 2026-185 → ma-cambridge-220260185), so a 2025
  * order acted on in 2026 is one matter: actions from IQM2 carry the IQM2 meeting id
@@ -53,6 +58,8 @@ import {
 import { insertMany, upsertIfChanged, type AnySql, type Sql } from '../db.ts';
 import { hash, writeFeedEvents, type FeedEventRow } from '../federal/events.ts';
 import type { JobRun } from '../job.ts';
+import { Steps } from '../steps.ts';
+import { archiveYears } from './archive-years.ts';
 import { meetingStart } from './boston.ts';
 
 export const CAMBRIDGE_JOB = 'cambridge';
@@ -689,16 +696,22 @@ async function syncIqm2(run: JobRun<CambridgeCursor>, options: SyncCambridgeOpti
 /** A PrimeGov page's version: its template and when it was published. */
 const pageVersion = (d: PrimeGovDocument & { publishDate?: string }) => `${d.templateId}@${d.publishDate ?? ''}`;
 
-async function syncPrimeGov(run: JobRun<CambridgeCursor>, options: SyncCambridgeOptions, people: CouncillorIndex) {
+/** Stop reading pages after this many failures in one run: the portal is down or redesigned, not one page odd. */
+const MAX_BAD_PAGES = 3;
+
+async function syncPrimeGov(
+  run: JobRun<CambridgeCursor>,
+  options: SyncCambridgeOptions,
+  people: CouncillorIndex,
+  steps: Steps,
+) {
   const { primegov } = options;
   const cursor = run.cursor;
-  const year = (options.now?.() ?? new Date()).getUTCFullYear();
-  const firstYear = Number(PRIMEGOV_SINCE.slice(0, 4));
-  const lists = await Promise.all([
-    ...(cursor.pgFilled || year - 1 < firstYear ? [] : [primegov.archived(year - 1)]),
-    primegov.archived(year),
-    primegov.upcoming(),
-  ]);
+  const years = archiveYears(options.now?.() ?? new Date(), {
+    all: !cursor.pgFilled,
+    first: Number(PRIMEGOV_SINCE.slice(0, 4)),
+  });
+  const lists = await Promise.all([...years.map((year) => primegov.archived(year)), primegov.upcoming()]);
   const meetings = [...new Map(lists.flat().map((m) => [m.id, m])).values()]
     .filter((m) => m.dateTime.slice(0, 10) >= PRIMEGOV_SINCE)
     .sort((a, b) => b.dateTime.localeCompare(a.dateTime));
@@ -713,9 +726,10 @@ async function syncPrimeGov(run: JobRun<CambridgeCursor>, options: SyncCambridge
   const read = { ...(cursor.pgRead ?? {}) };
   const feed = cursor.pgFilled === true;
   let pages = 0;
+  let bad = 0;
   let complete = true;
   for (const { m, row } of rows) {
-    if (run.outOfTime()) {
+    if (run.outOfTime() || bad >= MAX_BAD_PAGES) {
       complete = false;
       break;
     }
@@ -725,15 +739,22 @@ async function syncPrimeGov(run: JobRun<CambridgeCursor>, options: SyncCambridge
     if (!doc || row!.status === 'Cancelled') continue;
     const version = pageVersion(doc);
     if (read[String(m.id)] === version) continue;
-    const html = await primegov.http.getText(primegov.documentUrl(doc), 'text/html');
-    pages += 1;
     let record: CambridgeMeetingRecord;
     try {
+      const html = await primegov.http.getText(primegov.documentUrl(doc), 'text/html');
+      pages += 1;
       record = parseCambridgeActions(html);
     } catch (error) {
+      if (error instanceof BudgetExhaustedError) throw error;
       // An agenda the clerk hasn't filled in yet may not read as one; final actions must.
-      if (!(error instanceof ShapeError) || /final actions/i.test(doc.templateName)) throw error;
-      run.log('agenda not readable yet', { meeting: m.id, date: row!.date });
+      if (error instanceof ShapeError && !/final actions/i.test(doc.templateName)) {
+        run.log('agenda not readable yet', { meeting: m.id, date: row!.date });
+        continue;
+      }
+      // One page that can't be read is skipped and tried again next run; the job ends as
+      // failed, naming it, and the other meetings still load.
+      bad += 1;
+      steps.fail(`${doc.templateName} of the ${row!.date} meeting (PrimeGov ${m.id})`, error);
       continue;
     }
     run.rowsWritten += await writeCambridgeMeetingItems(run.sql, row!.id, record.items);
@@ -768,23 +789,29 @@ export async function syncCambridge(
 ): Promise<CambridgeCursor> {
   const now = options.now ?? (() => new Date());
   run.cursor = { ...run.cursor };
+  const steps = new Steps(run.log);
   try {
-    const weekAgo = now().getTime() - 7 * 86_400_000;
-    if (!run.cursor.peopleAt || new Date(run.cursor.peopleAt).getTime() < weekAgo) {
+    await steps.run('councillors', async () => {
+      const weekAgo = now().getTime() - 7 * 86_400_000;
+      if (run.cursor.peopleAt && new Date(run.cursor.peopleAt).getTime() >= weekAgo) return;
       run.rowsWritten += await syncPeople(run.sql, options.iqm2);
       run.cursor.peopleAt = now().toISOString();
       await run.checkpoint(run.cursor);
-    }
+    });
     const people = await loadPeople(run.sql);
-    // Current meetings first (cheap), then the archive while time remains.
-    await syncPrimeGov(run, options, people);
-    if (!run.cursor.iqm2Done && !run.outOfTime()) await syncIqm2(run, options, people);
-  } catch (error) {
-    if (error instanceof BudgetExhaustedError) {
-      run.log('rate limited; resuming next run');
-      return run.cursor;
+    // Until the councillors have loaded once, votes and sponsors would match nobody and
+    // their pages would be marked as read.
+    if (people.people.length > 0) {
+      // Current meetings first (cheap), then the archive while time remains.
+      await steps.run('PrimeGov meetings', () => syncPrimeGov(run, options, people, steps));
+      if (!run.cursor.iqm2Done && !run.outOfTime())
+        await steps.run('IQM2 archive', () => syncIqm2(run, options, people));
     }
-    throw error;
+  } catch (error) {
+    if (!(error instanceof BudgetExhaustedError)) throw error;
+    run.log('rate limited; resuming next run');
   }
+  if (steps.failed) await run.checkpoint(run.cursor);
+  steps.finish();
   return run.cursor;
 }

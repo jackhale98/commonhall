@@ -15,7 +15,8 @@
  *    matters become feed events (new matters only after the first load).
  *
  * Cursors advance per item processed, so a run cut short resumes where it
- * stopped; re-reading an unchanged matter writes nothing.
+ * stopped; re-reading an unchanged matter writes nothing. Councilors, meetings and
+ * matters are separate steps: one failing doesn't stop the others (steps.ts).
  *
  * Nothing here is Boston's except the `BOSTON` settings (a `LegistarCity`). Another
  * city on Legistar needs its own settings, a seat map, an Edge Function calling
@@ -42,6 +43,7 @@ import {
 import { insertMany, upsertIfChanged, type Sql } from '../db.ts';
 import { hash, writeFeedEvents, type FeedEventRow } from '../federal/events.ts';
 import type { JobRun } from '../job.ts';
+import { Steps } from '../steps.ts';
 import { toDate } from '../text.ts';
 
 export const BOSTON_JOB = 'boston';
@@ -505,30 +507,25 @@ export async function syncBoston(run: JobRun<BostonCursor>, options: SyncBostonO
   const now = options.now ?? (() => new Date());
   const cursor: BostonCursor = { ...run.cursor };
   const start = options.startDate ?? '2024-01-01T00:00:00Z';
+  // Resume a second early: Legistar's filter is strictly "after", and two items can share a timestamp.
+  const rewind = (iso: string) => new Date(new Date(iso).getTime() - 1000).toISOString();
 
-  try {
-    cursor.bodyId ??= (await client.bodyId(city.councilBody)) ?? undefined;
-    if (!cursor.bodyId) throw new Error(`Legistar has no body named "${city.councilBody}"`);
-
+  const people = async (bodyId: number) => {
     const weekAgo = now().getTime() - 7 * 24 * 3_600_000;
-    if (!cursor.officialsAt || new Date(cursor.officialsAt).getTime() < weekAgo) {
-      const seats = options.seats ?? { seats: [] };
-      run.rowsWritten += await syncOfficials(run.sql, client, cursor.bodyId, seats, now(), run.log, city);
-      run.rowsWritten += await syncBostonCommittees(run.sql, city);
-      cursor.officialsAt = now().toISOString();
-      await run.checkpoint(cursor);
-    }
+    if (cursor.officialsAt && new Date(cursor.officialsAt).getTime() >= weekAgo) return;
+    run.rowsWritten += await syncBostonCommittees(run.sql, city);
+    const seats = options.seats ?? { seats: [] };
+    run.rowsWritten += await syncOfficials(run.sql, client, bodyId, seats, now(), run.log, city);
+    cursor.officialsAt = now().toISOString();
+    await run.checkpoint(cursor);
+  };
 
-    // Resume a second early: Legistar's filter is strictly "after", and two items can share a timestamp.
-    const rewind = (iso: string) => new Date(new Date(iso).getTime() - 1000).toISOString();
-
+  const meetings = async () => {
     // Meetings stored before committees and agenda items were kept: read them again once.
     if ((cursor.meetingsVersion ?? 1) < MEETINGS_VERSION) {
       cursor.eventsFilled = false;
       cursor.meetingsVersion = MEETINGS_VERSION;
     }
-
-    // 1. Meetings. Few and cheap, so they never wait behind the much longer matters load.
     const bodies = await meetingBodyIds(client, city, cursor, run.log);
     if (!cursor.eventsFilled) {
       const startedAt = now().toISOString();
@@ -544,37 +541,39 @@ export async function syncBoston(run: JobRun<BostonCursor>, options: SyncBostonO
         await run.checkpoint(cursor);
       }
       run.log('meetings first load', { listed: events.length, done: cursor.eventsFilled === true });
-    } else {
-      const events = await client.eventsModifiedSince(bodies, rewind(cursor.eventsSince ?? start));
-      for (const e of events) {
-        if (run.outOfTime()) break;
-        run.rowsWritten += await syncMeeting(run.sql, client, e, city);
-        cursor.eventsSince = legistarUtc(e.EventLastModifiedUtc) ?? cursor.eventsSince;
-        await run.checkpoint(cursor);
-      }
+      return;
     }
+    const events = await client.eventsModifiedSince(bodies, rewind(cursor.eventsSince ?? start));
+    for (const e of events) {
+      if (run.outOfTime()) break;
+      run.rowsWritten += await syncMeeting(run.sql, client, e, city);
+      cursor.eventsSince = legistarUtc(e.EventLastModifiedUtc) ?? cursor.eventsSince;
+      await run.checkpoint(cursor);
+    }
+  };
 
-    const syncMatter = async (m: LegistarMatter) => {
-      if (m.MatterTypeName && city.legislativeTypes.has(m.MatterTypeName)) {
-        const [histories, sponsors] = await Promise.all([client.histories(m.MatterId), client.sponsors(m.MatterId)]);
-        run.rowsWritten += await writeMatter(run.sql, m, histories, sponsors, Boolean(cursor.filled), city);
-        return true;
-      }
-      // Remember types that aren't loaded, so a new kind of legislation is noticed (it's in the cursor and the log).
-      const type = m.MatterTypeName ?? '(none)';
-      if (!(cursor.otherTypes ?? []).includes(type) && (cursor.otherTypes?.length ?? 0) < 40) {
-        cursor.otherTypes = [...(cursor.otherTypes ?? []), type].sort();
-        run.log('matter type not loaded', { type, city: city.key });
-      }
-      return false;
-    };
+  const syncMatter = async (m: LegistarMatter) => {
+    if (m.MatterTypeName && city.legislativeTypes.has(m.MatterTypeName)) {
+      const [histories, sponsors] = await Promise.all([client.histories(m.MatterId), client.sponsors(m.MatterId)]);
+      run.rowsWritten += await writeMatter(run.sql, m, histories, sponsors, Boolean(cursor.filled), city);
+      return true;
+    }
+    // Remember types that aren't loaded, so a new kind of legislation is noticed (it's in the cursor and the log).
+    const type = m.MatterTypeName ?? '(none)';
+    if (!(cursor.otherTypes ?? []).includes(type) && (cursor.otherTypes?.length ?? 0) < 40) {
+      cursor.otherTypes = [...(cursor.otherTypes ?? []), type].sort();
+      run.log('matter type not loaded', { type, city: city.key });
+    }
+    return false;
+  };
 
-    // 2. Matters, first load: introduced since the start date, newest first, one page at a time.
+  const matters = async (bodyId: number) => {
+    // First load: introduced since the start date, newest first, one page at a time.
     if (!cursor.filled) {
       cursor.fillStartedAt ??= now().toISOString();
       let loaded = 0;
       while (!run.outOfTime()) {
-        const page = await client.mattersIntroducedSince(cursor.bodyId, start, cursor.fillOffset ?? 0, MATTER_PAGE);
+        const page = await client.mattersIntroducedSince(bodyId, start, cursor.fillOffset ?? 0, MATTER_PAGE);
         for (const m of page) {
           if (run.outOfTime()) break;
           if (await syncMatter(m)) loaded += 1;
@@ -590,14 +589,13 @@ export async function syncBoston(run: JobRun<BostonCursor>, options: SyncBostonO
       }
       await run.checkpoint(cursor);
       run.log('matters first load', { loaded, offset: cursor.fillOffset, done: cursor.filled === true });
-      return cursor;
+      return;
     }
-
-    // 3. Matters, afterwards: changes since the cursor, ignoring old matters that were only touched.
-    const matters = await client.mattersModifiedSince(cursor.bodyId, rewind(cursor.mattersSince ?? start));
+    // Afterwards: changes since the cursor, ignoring old matters that were only touched.
+    const list = await client.mattersModifiedSince(bodyId, rewind(cursor.mattersSince ?? start));
     let skipped = 0;
     let sinceCheckpoint = 0;
-    for (const m of matters) {
+    for (const m of list) {
       if (run.outOfTime()) break;
       const introduced = m.MatterIntroDate ? `${m.MatterIntroDate.slice(0, 10)}T00:00:00Z` : null;
       if (!introduced || introduced < start || !(await syncMatter(m))) skipped += 1;
@@ -608,14 +606,26 @@ export async function syncBoston(run: JobRun<BostonCursor>, options: SyncBostonO
       }
     }
     await run.checkpoint(cursor);
-    run.log('matters', { listed: matters.length, skipped });
+    run.log('matters', { listed: list.length, skipped });
+  };
+
+  // Each part stands alone: Legistar refusing the councilor list (it did in December
+  // 2026) doesn't keep meetings and matters from updating. The job still ends as failed.
+  const steps = new Steps(run.log);
+  try {
+    cursor.bodyId ??= (await client.bodyId(city.councilBody)) ?? undefined;
+    if (!cursor.bodyId) throw new Error(`Legistar has no body named "${city.councilBody}"`);
+    const bodyId = cursor.bodyId;
+    await steps.run('councilors', () => people(bodyId));
+    // Few and cheap, so they never wait behind the much longer matters load.
+    await steps.run('meetings', meetings);
+    await steps.run('matters', () => matters(bodyId));
   } catch (error) {
-    if (error instanceof BudgetExhaustedError) {
-      run.log('Legistar rate limited; resuming next run');
-      return cursor;
-    }
-    throw error;
+    if (!(error instanceof BudgetExhaustedError)) throw error;
+    run.log('Legistar rate limited; resuming next run');
   }
+  if (steps.failed) await run.checkpoint(cursor);
+  steps.finish();
   return cursor;
 }
 

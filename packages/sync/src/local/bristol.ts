@@ -17,6 +17,8 @@
  *    minutes PDFs, which we link and don't read.
  *  - Councilors: replaced only when the page reads as complete (six councilors and
  *    the mayor), so a changed layout fails loudly instead of emptying the city.
+ *
+ * Councilors and meetings are separate steps: one failing doesn't stop the other (steps.ts).
  */
 import { safeUrl } from '@civic/congress-client';
 import {
@@ -32,6 +34,7 @@ import {
 } from '@civic/congress-client';
 import { upsertIfChanged, type Sql } from '../db.ts';
 import type { JobRun } from '../job.ts';
+import { Steps } from '../steps.ts';
 import { meetingStart } from './boston.ts';
 
 export const BRISTOL_JOB = 'bristol';
@@ -289,12 +292,25 @@ export async function syncBristol(run: JobRun<BristolCursor>, options: SyncBrist
   const now = options.now ?? (() => new Date());
   const cursor: BristolCursor = { ...run.cursor };
 
-  if (!cursor.peopleAt || new Date(cursor.peopleAt).getTime() < now().getTime() - 7 * DAY_MS) {
+  const steps = new Steps(run.log);
+
+  await steps.run('councilors', async () => {
+    if (cursor.peopleAt && new Date(cursor.peopleAt).getTime() >= now().getTime() - 7 * DAY_MS) return;
     run.rowsWritten += await syncPeople(run.sql, options, run.log);
     cursor.peopleAt = now().toISOString();
     await run.checkpoint(cursor);
-  }
+  });
+  await steps.run('meetings', () => syncMeetings(run, options, cursor, now()));
+  steps.finish();
+  return cursor;
+}
 
+async function syncMeetings(
+  run: JobRun<BristolCursor>,
+  options: SyncBristolOptions,
+  cursor: BristolCursor,
+  now: Date,
+): Promise<void> {
   const categories = await options.civicclerk.categories();
   const bodies = BRISTOL_BODIES.map((b) => {
     const hit = categories.find((c) => c.categoryDesc.trim().toLowerCase() === b.category.toLowerCase());
@@ -306,9 +322,9 @@ export async function syncBristol(run: JobRun<BristolCursor>, options: SyncBrist
   if (missing.length) run.log('CivicClerk categories not found', { missing });
   const committeeOf = new Map(bodies.filter((b) => b.id !== undefined).map((b) => [b.id!, b.committee]));
 
-  const year = now().getUTCFullYear();
+  const year = now.getUTCFullYear();
   const since = cursor.backfilled
-    ? new Date(now().getTime() - LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10)
+    ? new Date(now.getTime() - LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10)
     : `${year - 1}-01-01`;
   const events = (await options.civicclerk.events({ categories: [...committeeOf.keys()], since })).filter((e) =>
     committeeOf.has(e.categoryId),
@@ -323,7 +339,7 @@ export async function syncBristol(run: JobRun<BristolCursor>, options: SyncBrist
 
   // Agendas: unread ones (oldest first, so a carried item's first date is right) and recent ones again.
   const read = { ...(cursor.read ?? {}) };
-  const revisable = new Date(now().getTime() - REVISABLE_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const revisable = new Date(now.getTime() - REVISABLE_DAYS * DAY_MS).toISOString().slice(0, 10);
   let agendas = 0;
   let items = 0;
   for (const e of events) {
@@ -345,7 +361,6 @@ export async function syncBristol(run: JobRun<BristolCursor>, options: SyncBrist
   run.rowsWritten += items;
   await run.checkpoint(cursor);
   run.log('bristol', { meetings: events.length, written, agendas, items });
-  return cursor;
 }
 
 /** Read a page of the city's website as text. */

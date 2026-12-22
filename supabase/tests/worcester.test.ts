@@ -72,6 +72,36 @@ describe('sync-worcester', () => {
     expect(again.rowsWritten).toBe(0);
   });
 
+  it('loads meetings when the councilors page cannot be read, and ends as failed', async () => {
+    const broken = await run({ 'https://www.worcesterma.gov/city-council/councilors': '<main>redesigned</main>' });
+    expect(broken.status).toBe('error');
+    expect(broken.reason).toMatch(/councilors: /);
+    const meetings = await sql`select 1 from public.local_meetings where city = 'ma-worcester'`;
+    expect(meetings.length).toBeGreaterThan(10);
+  });
+
+  it('reads last year’s archive on the first run and again in January and February', async () => {
+    const years = async (at: string) => {
+      const from = sources();
+      const asked: number[] = [];
+      const archived = from.primegov.archived;
+      from.primegov.archived = async (year) => (asked.push(year), archived(year));
+      const result = await runJob<WorcesterCursor>({
+        sql,
+        job: WORCESTER_JOB,
+        timeLimitMs: 60_000,
+        log: () => undefined,
+        run: (ctx) => syncWorcester(ctx, { ...from, now: () => new Date(at) }),
+      });
+      expect(result.status).toBe('ok');
+      return asked;
+    };
+    expect(await years('2026-10-10T12:00:00Z')).toEqual([2025, 2026]);
+    expect(await years('2026-12-31T12:00:00Z')).toEqual([2026]);
+    expect(await years('2027-01-05T12:00:00Z')).toEqual([2026, 2027]);
+    expect(await years('2027-03-01T12:00:00Z')).toEqual([2027]);
+  });
+
   it('refuses a councilors page that reads short, keeping what it has', async () => {
     await run();
     await sql`update public.sync_state set cursor = cursor - 'peopleAt' where job = ${WORCESTER_JOB}`;

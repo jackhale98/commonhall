@@ -322,7 +322,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | `sync-state-courts` | every 3 hours | Massachusetts Supreme Judicial Court and Connecticut Supreme Court decisions from CourtListener (shares the free tier with `sync-scotus`) |
 | `sync-bristol` | hourly | Bristol (CT) council and committee meetings and agenda items from CivicClerk; councilors weekly |
 | `sync-middletown-311` | daily | Middletown (CT) 311 report from SeeClickFix (only the report is stored) |
-| `sync-cambridge` | every 30 minutes | Cambridge council and committee meetings, items, sponsors and roll calls (PrimeGov; the 2025 IQM2 archive once); councillors weekly |
+| `sync-cambridge` | every 30 minutes | Cambridge council and committee meetings, items, sponsors and roll calls (PrimeGov; the 2025 IQM2 archive once); councillors weekly; a page that can't be read is skipped and named in the job's error |
 | `sync-cambridge-data` | daily | Cambridge 311 report, operating and revenue budgets and capital plan from data.cambridgema.gov |
 | `sync-state-budget` | daily | State budgets line by line with spending so far (Massachusetts from the Comptroller's CTHRU, Connecticut from the State Comptroller on data.ct.gov) and Connecticut's town budgets, each read only when its source has changed |
 | `sync-federal-budget` | daily | The Monthly Treasury Statement's receipts and outlays (when a new one is out), agencies' budgets, and federal awards by state and congressional district (weekly), from the Treasury and USAspending |
