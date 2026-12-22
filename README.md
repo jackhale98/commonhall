@@ -132,7 +132,8 @@ new city is a sync plus an entry in `site/src/lib/cities.ts`, no page code
 - Council and committee meetings with agendas and minutes.
 - Every item on the council's agendas (orders, petitions, resolutions, City
   Manager communications, committee reports, ordinances), searchable, with
-  sponsors and what the council was asked to do; held items keep one page.
+  sponsors and what the council was asked to do; held items keep one page, and so
+  do items a revised agenda moves.
 - The operating budget summary and the capital budget, with a page per project.
 
 **Somerville** (tabs: Overview, Council, Committees, Neighborhoods)
@@ -163,7 +164,8 @@ new city is a sync plus an entry in `site/src/lib/cities.ts`, no page code
 - The twelve Common Council members, all elected citywide.
 - Council meetings (regular, special, workshops) with agendas and minutes.
 - Resolutions, ordinances and appropriations from the agendas, cited by number where
-  the agenda gives one; items carried to later meetings keep one page.
+  the agenda gives one; items carried to later meetings, or moved on a revised
+  agenda, keep one page.
 - 311 requests from SeeClickFix (summaries only): how many, typical time to close,
   the most common requests.
 - The adopted budget, like Bristol's.

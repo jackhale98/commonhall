@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { HttpClient, PrimeGovClient, type PrimeGovMeeting } from '@civic/congress-client';
 import { loadWorcesterAgendas, type WorcesterAgendasOptions } from '@civic/sync/loaders';
 import type { Sql } from '@civic/sync';
+import { createUser } from './auth.ts';
 import { connect } from './db.ts';
 
 const sql = connect() as unknown as Sql;
@@ -193,6 +194,60 @@ describe('Load Worcester agendas', () => {
       { seq: JAN_13, action_date: '2026-01-13' },
       { seq: JAN_20, action_date: '2026-01-20' },
     ]);
+  });
+
+  it('keeps matters with their items when an agenda is revised, and a followed item that was taken off', async () => {
+    await seed([JAN_13]);
+    await load(fakePrimeGov(AGENDAS));
+    const rows = () => sql<{ seq: number; matter_id: string; title: string; type: string }[]>`
+      select i.seq, i.matter_id, i.title, m.type from public.local_meeting_items i
+        join public.local_matters m on m.id = i.matter_id
+       where i.meeting_id = ${`${CITY}-m${JAN_13}`} order by i.seq`;
+    const before = await rows();
+    const unique = before.filter((r) => before.filter((x) => x.type === r.type && x.title === r.title).length === 1);
+    const [followed, dropped, reworded] = unique;
+    const user = await createUser(sql as never);
+    await sql`
+      insert into public.follows (user_id, target_type, target_id)
+      values (${user}, 'local_matter', ${followed!.matter_id})`;
+    try {
+      // The recorded agenda with two items taken out and a third given more words, read in the same week.
+      const lines = HTML_AGENDA.split('\n');
+      const agendaItems = lines.filter((l) => l.startsWith("<div class='agenda-item'"));
+      const line = (r: { seq: number }) => agendaItems[r.seq - 1]!;
+      const revised = lines
+        .filter((l) => l !== line(followed!) && l !== line(dropped!))
+        .map((l) => (l === line(reworded!) ? l.replace('</div>', ' As amended by the clerk.</div>') : l))
+        .join('\n');
+      const store = (html: string) =>
+        load(fakePrimeGov({ 75801: html }), { now: () => new Date('2026-01-15T12:00:00Z') });
+      await store(revised);
+      const after = await rows();
+      expect(after).toHaveLength(before.length - 2);
+      // Every remaining item kept its matter, in the same order; the reworded one too.
+      const expected = before.filter((r) => r !== followed && r !== dropped).map((r) => r.matter_id);
+      expect(after.map((r) => r.matter_id)).toEqual(expected);
+      expect(after.find((r) => r.matter_id === reworded!.matter_id)!.title).not.toBe(reworded!.title);
+
+      const matter = (id: string) => sql`
+        select status, latest_action_text from public.local_matters where id = ${id}`;
+      expect(await matter(followed!.matter_id)).toEqual([
+        { status: 'Off the agenda', latest_action_text: 'No longer on the revised agenda' },
+      ]);
+      expect(await matter(dropped!.matter_id)).toEqual([]);
+
+      // Reading the same revision again changes nothing.
+      await store(revised);
+      expect((await rows()).map((r) => r.matter_id)).toEqual(expected);
+      expect(await matter(followed!.matter_id)).toHaveLength(1);
+
+      // Back on the agenda: the same matter, no longer marked.
+      await store(HTML_AGENDA);
+      expect((await rows())[before.indexOf(followed!)]!.matter_id).toBe(followed!.matter_id);
+      expect((await matter(followed!.matter_id))[0]!.status).toBeNull();
+    } finally {
+      await sql`delete from auth.users where id = ${user}`;
+    }
   });
 
   it('refuses when every recent agenda reads too short (a changed layout), writing nothing', async () => {

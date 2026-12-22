@@ -11,7 +11,8 @@
  * page and one discussion. Outcomes are in the minutes PDFs and are not read yet.
  *
  * Meetings already loaded are read again only while they are recent (agendas get
- * revised). Run by scripts/load-worcester-agendas.ts ("Load Worcester agendas").
+ * revised). An item on a revised agenda keeps its matter wherever it moved to, and one
+ * taken off is kept if people follow or discuss it (agenda-ids.ts). Run by scripts/load-worcester-agendas.ts ("Load Worcester agendas").
  */
 import {
   classifyAgendaItem,
@@ -25,6 +26,7 @@ import {
   type PrimeGovMeeting,
 } from '@civic/congress-client';
 import type { Sql } from '../db.ts';
+import { assignMatters, isOwn, settleGone, storedEntries, type AgendaEntry } from './agenda-ids.ts';
 import type { PdfText } from './pdf.ts';
 
 const CITY = 'ma-worcester';
@@ -89,8 +91,9 @@ async function readAgenda(
 
 /**
  * Write one meeting's agenda in a few statements: its items replace the meeting's
- * earlier ones, new items become matters, and an item carried from an earlier
- * meeting moves its matter's latest action instead. Returns the items written.
+ * earlier ones, new items become matters, items read before keep theirs, and an item
+ * carried from an earlier meeting moves its matter's latest action instead. Returns
+ * the items written.
  */
 async function writeAgenda(
   sql: Sql,
@@ -106,22 +109,33 @@ async function writeAgenda(
   const sponsors: { matter_id: string; official_id: string; name: string; sequence: number }[] = [];
   const items: Record<string, unknown>[] = [];
   const actions = new Map<string, Record<string, unknown>>();
-  let seq = 0;
-  for (const item of agenda.items) {
-    seq++;
+  const read = agenda.items.flatMap((item, n) => {
     const c = classifyAgendaItem(item);
-    if (!c) continue;
+    return c ? [{ item, c, seq: n + 1, label: item.number, type: c.type, title: c.title }] : [];
+  });
+  const stored = await storedEntries(sql, CITY, m.id, meetingId);
+  const { ids, gone } = assignMatters({
+    city: CITY,
+    eventId: m.id,
+    entries: read,
+    stored,
+    carried: (e: AgendaEntry) => {
+      const prior = CARRIED.has(e.type) ? existing.get(key(e.type, e.title)) : undefined;
+      return prior && prior.agenda_date < date ? prior.id : undefined;
+    },
+  });
+  for (const { item, c, seq } of read) {
     const label = `${item.number}, ${shortDate(date)}`;
     const action = `On the agenda${item.action ? `: ${item.action}` : ''}`;
-    const prior = CARRIED.has(c.type) ? existing.get(key(c.type, c.title)) : undefined;
-    const id = prior && prior.agenda_date < date ? prior.id : `${CITY}-${m.id * 1000 + seq}`;
-    if (prior && prior.id === id && prior.agenda_date < date) {
+    const id = ids.get(seq)!;
+    const matterNumber = Number(id.slice(CITY.length + 1));
+    if (!isOwn(matterNumber, m.id)) {
       carried.push({ id, action });
     } else {
       matters.push({
         id,
         city: CITY,
-        matter_id: m.id * 1000 + seq,
+        matter_id: matterNumber,
         file_number: label,
         title: c.title,
         type: c.type,
@@ -156,7 +170,9 @@ async function writeAgenda(
       event_id: m.id,
     });
   }
-  await sql.begin(async (tx) => {
+  // Far fewer items than last time looks like a misread, not a revision: drop nothing for it.
+  const revised = read.length * 2 >= stored.filter((s) => s.listed).length;
+  const dropped = await sql.begin(async (tx) => {
     await tx`delete from public.local_meeting_items where meeting_id = ${meetingId}`;
     await tx`delete from public.local_matter_actions where event_id = ${m.id} and matter_id like ${`${CITY}-%`}`;
     if (matters.length) {
@@ -164,9 +180,11 @@ async function writeAgenda(
         insert into public.local_matters ${tx(matters)}
         on conflict (id) do update set
           file_number = excluded.file_number, title = excluded.title, type = excluded.type,
-          body = excluded.body, legistar_url = excluded.legistar_url,
-          latest_action_date = excluded.latest_action_date, latest_action_text = excluded.latest_action_text,
-          last_modified = excluded.last_modified`;
+          body = excluded.body, legistar_url = excluded.legistar_url, status = excluded.status,
+          latest_action_text = case when local_matters.latest_action_date > excluded.latest_action_date
+            then local_matters.latest_action_text else excluded.latest_action_text end,
+          latest_action_date = greatest(local_matters.latest_action_date, excluded.latest_action_date),
+          last_modified = greatest(local_matters.last_modified, excluded.last_modified)`;
       await tx`delete from public.local_matter_sponsors where matter_id in ${tx(matters.map((r) => r.id as string))}`;
     }
     if (sponsors.length) await tx`insert into public.local_matter_sponsors ${tx(sponsors)}`;
@@ -181,7 +199,9 @@ async function writeAgenda(
         insert into public.local_matter_actions ${tx([...actions.values()])}
         on conflict (matter_id, seq) do update set
           action_date = excluded.action_date, action_name = excluded.action_name, action_text = excluded.action_text`;
+    return revised ? settleGone(tx, gone) : [];
   });
+  for (const [k, v] of existing) if (dropped.includes(v.id)) existing.delete(k);
   return items.length;
 }
 

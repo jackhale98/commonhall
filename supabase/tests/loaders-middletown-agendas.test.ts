@@ -76,6 +76,11 @@ const counts = async () => ({
   ),
 });
 
+const load = (agendas: Record<number, string>, force = false) => {
+  const site = fakeSite(agendas);
+  return loadMiddletownAgendas(sql, { http: site.http as never, pdfText: site.pdfText, now: DEC_1, force });
+};
+
 describe('Load Middletown agendas', () => {
   it('loads members, meetings and matters, and reads nothing again on a quiet rerun', async () => {
     const site = fakeSite();
@@ -183,12 +188,36 @@ describe('Load Middletown agendas', () => {
     ).toBe(0);
   });
 
-  it('fails before writing when the council page reads as too few members', async () => {
+  it('loads the agendas when the council page reads as too few members, and ends as failed', async () => {
     const site = fakeSite({}, '<html><body><h1>Common Council</h1></body></html>');
     await expect(
       loadMiddletownAgendas(sql, { http: site.http as never, pdfText: site.pdfText, now: DEC_1 }),
     ).rejects.toThrow(/read as 0 members/);
-    expect(await counts()).toEqual({ officials: 0, meetings: 0, matters: 0, items: 0, actions: 0 });
-    expect(site.read).toEqual([]);
+    expect(await counts()).toEqual({ officials: 0, meetings: 6, matters: 17, items: 22, actions: 22 });
+  });
+
+  it('keeps each item’s matter when an amended agenda moves it', async () => {
+    const recorded = fixture('middletown-agenda-2026-10-05.txt');
+    await load({ 11755: recorded });
+    const items = () => sql<{ matter_id: string; title: string; file_number: string }[]>`
+      select matter_id, title, file_number from public.local_meeting_items
+       where meeting_id = 'ct-middletown-m11755' order by seq`;
+    const before = await items();
+    // The recorded agenda with a grant (11B) taken out: everything below it moves up a place.
+    const amended = recorded.replace(/^ +B\. +Approving that the Mayor[\s\S]*?(?=^ +C\. )/m, '');
+    expect(amended.length).toBeLessThan(recorded.length);
+    await load({ 11755: amended }, true);
+    const after = await items();
+    expect(after).toHaveLength(before.length - 1);
+    const idOf = new Map(before.map((i) => [i.title, i.matter_id]));
+    for (const i of after) expect(i.matter_id).toBe(idOf.get(i.title));
+    // Nobody followed the grant, so its matter is gone.
+    const removed = before.find((i) => !after.some((a) => a.matter_id === i.matter_id))!;
+    expect(await sql`select 1 from public.local_matters where id = ${removed.matter_id}`).toHaveLength(0);
+    // Put back, it is a new matter that takes nobody else's id.
+    await load({ 11755: recorded }, true);
+    const restored = await items();
+    expect(new Set(restored.map((i) => i.matter_id)).size).toBe(before.length);
+    for (const i of restored) if (i.title !== removed.title) expect(i.matter_id).toBe(idOf.get(i.title));
   });
 });

@@ -15,7 +15,12 @@
  *    wording) keeps its first matter and gains an action. Outcomes and roll calls are
  *    in the minutes, which we link and don't read yet.
  *
- * Postings already loaded are read again only while recent (agendas get amended).
+ * Postings already loaded are read again only while recent (agendas get amended). An
+ * item on an amended agenda keeps its matter wherever it moved to, and one taken off is
+ * kept if people follow or discuss it (agenda-ids.ts).
+ *
+ * Members and agendas are separate steps: one failing doesn't stop the other, and the
+ * run still ends as failed (steps.ts).
  */
 import {
   MIDDLETOWN_AGENDA_CENTER,
@@ -30,8 +35,10 @@ import {
   type MiddletownItem,
 } from '@civic/congress-client';
 import type { Sql } from '../db.ts';
+import { Steps } from '../steps.ts';
 import { meetingStart } from '../local/boston.ts';
 import { storeCouncilors } from '../local/bristol.ts';
+import { assignMatters, isOwn, settleGone, storedEntries, type AgendaEntry } from './agenda-ids.ts';
 import type { PdfText } from './pdf.ts';
 
 const CITY = 'ct-middletown';
@@ -104,22 +111,35 @@ async function writeAgenda(
   const carried: { id: string; action: string }[] = [];
   const rows: Record<string, unknown>[] = [];
   const actions = new Map<string, Record<string, unknown>>();
-  let seq = 0;
-  for (const item of items) {
-    seq++;
+  const read = items.flatMap((item, n) => {
     const c = classifyMiddletownItem(item, items);
-    if (!c) continue;
+    return c ? [{ item, c, seq: n + 1, label: item.number, type: c.type, title: c.title, citation: c.number }] : [];
+  });
+  const keysOf = (e: AgendaEntry) => [...(e.citation ? [`no|${e.citation}`] : []), key(e.type, e.title)];
+  const stored = await storedEntries(sql, CITY, p.id, meetingId);
+  const { ids, gone } = assignMatters({
+    city: CITY,
+    eventId: p.id,
+    entries: read,
+    stored,
+    carried: (e) => {
+      const prior = keysOf(e)
+        .map((k) => existing.get(k))
+        .find(Boolean);
+      return prior && prior.agenda_date < p.date ? prior.id : undefined;
+    },
+  });
+  for (const entry of read) {
+    const { item, c, seq } = entry;
     const action = `On the agenda: ${c.section}`;
-    const keys = [...(c.number ? [`no|${c.number}`] : []), key(c.type, c.title)];
-    const prior = keys.map((k) => existing.get(k)).find(Boolean);
-    const own = `${CITY}-${p.id * 1000 + seq}`;
-    const id = prior && prior.agenda_date < p.date ? prior.id : own;
-    if (id !== own) carried.push({ id, action });
+    const id = ids.get(seq)!;
+    const matterNumber = Number(id.slice(CITY.length + 1));
+    if (!isOwn(matterNumber, p.id)) carried.push({ id, action });
     else {
       matters.push({
         id,
         city: CITY,
-        matter_id: p.id * 1000 + seq,
+        matter_id: matterNumber,
         file_number: c.number ?? `Item ${item.number}, ${shortDate(p.date)}`,
         title: c.title,
         type: c.type,
@@ -133,7 +153,7 @@ async function writeAgenda(
         latest_action_date: p.date,
         latest_action_text: action,
       });
-      for (const k of keys) existing.set(k, { id, agenda_date: p.date });
+      for (const k of keysOf(entry)) existing.set(k, { id, agenda_date: p.date });
     }
     rows.push({ meeting_id: meetingId, seq, matter_id: id, file_number: item.number, title: c.title });
     actions.set(id, {
@@ -147,7 +167,9 @@ async function writeAgenda(
       event_id: p.id,
     });
   }
-  await sql.begin(async (tx) => {
+  // Far fewer items than last time looks like a misread, not a revision: drop nothing for it.
+  const revised = read.length * 2 >= stored.filter((s) => s.listed).length;
+  const dropped = await sql.begin(async (tx) => {
     await tx`delete from public.local_meeting_items where meeting_id = ${meetingId}`;
     await tx`delete from public.local_matter_actions where event_id = ${p.id} and matter_id like ${`${CITY}-%`}`;
     if (matters.length)
@@ -155,9 +177,11 @@ async function writeAgenda(
         insert into public.local_matters ${tx(matters)}
         on conflict (id) do update set
           file_number = excluded.file_number, title = excluded.title, type = excluded.type,
-          body = excluded.body, legistar_url = excluded.legistar_url,
-          latest_action_date = excluded.latest_action_date, latest_action_text = excluded.latest_action_text,
-          last_modified = excluded.last_modified`;
+          body = excluded.body, legistar_url = excluded.legistar_url, status = excluded.status,
+          latest_action_text = case when local_matters.latest_action_date > excluded.latest_action_date
+            then local_matters.latest_action_text else excluded.latest_action_text end,
+          latest_action_date = greatest(local_matters.latest_action_date, excluded.latest_action_date),
+          last_modified = greatest(local_matters.last_modified, excluded.last_modified)`;
     for (const c of carried)
       await tx`
         update public.local_matters
@@ -169,12 +193,37 @@ async function writeAgenda(
         insert into public.local_matter_actions ${tx([...actions.values()])}
         on conflict (matter_id, seq) do update set
           action_date = excluded.action_date, action_name = excluded.action_name, action_text = excluded.action_text`;
+    return revised ? settleGone(tx, gone) : [];
   });
+  for (const [k, v] of existing) if (dropped.includes(v.id)) existing.delete(k);
   return rows.length;
+}
+
+/** The council's members, from its page; returns the rows written. */
+async function loadMembers(sql: Sql, options: MiddletownAgendasOptions): Promise<number> {
+  const members = parseMiddletownCouncil(await (await options.http.get(MIDDLETOWN_COUNCIL_URL, '*/*')).text());
+  if (members.length < MIDDLETOWN_MIN_MEMBERS)
+    throw new Error(`Middletown council page read as ${members.length} members; has its layout changed?`);
+  options.log?.(`${members.length} council members`);
+  return storeCouncilors(sql, CITY, members);
 }
 
 /** Load the council's members, then its postings and their agendas, oldest first; returns the rows written. */
 export async function loadMiddletownAgendas(sql: Sql, options: MiddletownAgendasOptions): Promise<number> {
+  const steps = new Steps((message, data) => (options.warn ?? options.log)?.(`${message}: ${JSON.stringify(data)}`));
+  let written = 0;
+  await steps.run('members', async () => {
+    written += await loadMembers(sql, options);
+  });
+  await steps.run('agendas', async () => {
+    written += await loadPostings(sql, options);
+  });
+  steps.finish();
+  return written;
+}
+
+/** Load the council's postings and their agendas, oldest first; returns the rows written. */
+async function loadPostings(sql: Sql, options: MiddletownAgendasOptions): Promise<number> {
   const {
     http,
     pdfText,
@@ -188,12 +237,6 @@ export async function loadMiddletownAgendas(sql: Sql, options: MiddletownAgendas
   const since = options.since ?? `${year - 1}-01-01`;
   const revisable = new Date(now() - MIDDLETOWN_REVISABLE_DAYS * 86_400_000).toISOString().slice(0, 10);
   let written = 0;
-  const members = parseMiddletownCouncil(await (await http.get(MIDDLETOWN_COUNCIL_URL, '*/*')).text());
-  if (members.length < MIDDLETOWN_MIN_MEMBERS)
-    throw new Error(`Middletown council page read as ${members.length} members; has its layout changed?`);
-  written += await storeCouncilors(sql, CITY, members);
-  log(`${members.length} council members`);
-
   // A posting listed twice (the listing repeats some) is kept once.
   const all = new Map<number, AgendaPosting>();
   for (let y = Number(since.slice(0, 4)); y <= year; y++)
