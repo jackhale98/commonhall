@@ -5,6 +5,7 @@
  * terms in grey (an emphasis chart). Hover, touch or arrow keys move a readout
  * through the term month by month; the same numbers are in the table below.
  */
+import { spreadLabels } from '../../lib/charts';
 import type { ExecutiveOrder } from '../../lib/executive';
 
 interface Props {
@@ -107,15 +108,13 @@ const readings = series.map((s) => ({
   values: Array.from({ length: MONTHS + 1 }, (_, m) => (monthDay(m) <= s.span ? countBy(s, monthDay(m)) : null)),
 }));
 
-// End labels at each line's end; a label that would overlap one already placed is
-// left to the legend, readout and table (the current term's label always shows).
-const ends = [...series]
-  .sort((a, b) => Number(b.current) - Number(a.current) || total(b) - total(a))
-  .reduce<{ s: Series; y: number }[]>((placed, s) => {
-    const y = (py(total(s)) / H) * 100;
-    if (!s.current && placed.some((p) => Math.abs(p.y - y) < 9)) return placed;
-    return [...placed, { s, y }];
-  }, []);
+// A label at each line's end. Finished terms all end at the right edge, so labels there
+// are nudged apart; the current term's sits alone at its own line's end until it joins them.
+const atRight = (s: Series) => px(s.span) > W * 0.8;
+const endY = (s: Series) => (py(total(s)) / H) * 100;
+const right = series.filter(atRight);
+const spread = spreadLabels(right.map(endY), 8, 100);
+const ends = series.map((s) => ({ s, y: atRight(s) ? spread[right.indexOf(s)]! : endY(s) }));
 const data = JSON.stringify({ months: MONTHS, readings });
 ---
 
@@ -167,7 +166,7 @@ const data = JSON.stringify({ months: MONTHS, readings });
       )}
       {ends.map(({ s, y }) => (
         <span
-          class={`end-label${s.current ? ' is-current' : ''}${px(s.span) > W * 0.8 ? ' at-right' : ''}`}
+          class={`end-label${s.current ? ' is-current' : ''}${atRight(s) ? ' at-right' : ''}`}
           aria-hidden="true"
           style={`left:${(px(s.span) / W) * 100}%;top:${y}%`}
         >
@@ -331,7 +330,7 @@ const data = JSON.stringify({ months: MONTHS, readings });
   .pace-plot {
     position: relative;
     height: clamp(13rem, 34vw, 18rem);
-    margin-right: 5.5rem;
+    margin-right: 7.5rem;
     touch-action: pan-y;
     cursor: crosshair;
     outline-offset: 4px;
@@ -400,7 +399,7 @@ const data = JSON.stringify({ months: MONTHS, readings });
     grid-column: 2;
     position: relative;
     height: 1.4rem;
-    margin-right: 5.5rem;
+    margin-right: 7.5rem;
     font-size: 0.72rem;
     color: var(--text-muted);
   }

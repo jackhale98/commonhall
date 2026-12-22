@@ -80,3 +80,39 @@ export function targetLabel(type: Discussion['target_type'], id: string | null):
   if (type === 'state_court_case') return 'the state high court decision';
   return `${cityOf(id)?.name ?? 'City'} council matter ${idWithinCity(id)}`;
 }
+
+const EASTERN = 'America/New_York';
+const easternParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: EASTERN,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+/** A clock time in Washington on a calendar date, as the moment it names (no DST-gap times). */
+function easternInstant(day: string, time: string): string {
+  const wall = Date.parse(`${day}T${time}Z`);
+  const p = Object.fromEntries(easternParts.formatToParts(wall).map((x) => [x.type, Number(x.value)]));
+  const shown = Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
+  const guess = wall + (wall - shown);
+  // Near a clock change the offset at the guess can differ from the one just used.
+  const q = Object.fromEntries(easternParts.formatToParts(guess).map((x) => [x.type, Number(x.value)]));
+  const again = Date.UTC(q.year!, q.month! - 1, q.day!, q.hour!, q.minute!, q.second!);
+  return new Date(guess + (wall - again)).toISOString();
+}
+
+/** A discussion opens as its opening day starts, Eastern. */
+export const opensAt = (day: string): string => easternInstant(day, '00:00:00');
+/** A discussion that "closes Dec 31" takes votes through the end of that day, Eastern. */
+export const closesAt = (day: string): string => easternInstant(day, '23:59:59');
+/** The Eastern calendar date of a stored opening or closing time, for a date input. */
+export function easternDay(iso: string | null | undefined): string {
+  const d = new Date(iso ?? '');
+  if (Number.isNaN(d.getTime())) return '';
+  const p = Object.fromEntries(easternParts.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}

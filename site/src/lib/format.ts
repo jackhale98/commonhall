@@ -64,23 +64,36 @@ export const STATE_CODES = Object.keys(STATES);
 /** The 50 states plus DC, which have Open States legislatures. */
 export const LEGISLATURE_STATES = STATE_CODES.filter((c) => !['PR', 'GU', 'VI', 'AS', 'MP'].includes(c));
 
+/** Voting seats in the U.S. House by state, from the 2020 census (in force through the 2030 elections), 435 in all. */
+// prettier-ignore
+export const HOUSE_SEATS: Readonly<Record<string, number>> = {
+  AL: 7, AK: 1, AZ: 9, AR: 4, CA: 52, CO: 8, CT: 5, DE: 1, FL: 28, GA: 14,
+  HI: 2, ID: 2, IL: 17, IN: 9, IA: 4, KS: 4, KY: 6, LA: 6, ME: 2, MD: 8,
+  MA: 9, MI: 13, MN: 8, MS: 4, MO: 8, MT: 2, NE: 3, NV: 4, NH: 2, NJ: 12,
+  NM: 3, NY: 26, NC: 14, ND: 1, OH: 15, OK: 5, OR: 6, PA: 17, RI: 2, SC: 7,
+  SD: 1, TN: 9, TX: 38, UT: 4, VT: 1, VA: 11, WA: 10, WV: 2, WI: 8, WY: 1,
+};
+
 export function stateName(code: string | null | undefined): string {
   if (!code) return '';
   return STATES[code.toUpperCase()] ?? code;
 }
 
-const dateFormatter = new Intl.DateTimeFormat('en-US', {
-  year: 'numeric',
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-});
+const dateFormat = (timeZone: string) =>
+  new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone });
+const calendarDate = dateFormat('UTC');
+const easternDate = dateFormat('America/New_York');
 
-/** `2026-10-06` → `Oct 6, 2026`. Dates are calendar dates, so format in UTC. */
+/**
+ * `2026-10-06` → `Oct 6, 2026`. A value without a time is a calendar date and stays as
+ * written; a moment in time (an evening vote) shows its date in Washington, as
+ * formatDateTime does, not the UTC date, which is already the next day after 7 or 8 pm.
+ */
 export function formatDate(value: string | null | undefined): string {
   if (!value) return '';
-  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value);
-  return Number.isNaN(d.getTime()) ? value : dateFormatter.format(d);
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const d = new Date(dateOnly ? `${value}T00:00:00Z` : value);
+  return Number.isNaN(d.getTime()) ? value : (dateOnly ? calendarDate : easternDate).format(d);
 }
 
 const dateTimeFormatter = new Intl.DateTimeFormat('en-US', {

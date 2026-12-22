@@ -3,13 +3,10 @@ import { FEATURED_STATES, STATE_FEATURES } from '../../lib/states';
 import { CITY_LIST } from '../../lib/cities';
 import StateTiles from '../../components/viz/StateTiles';
 import Base from '../../layouts/Base.astro';
-import { loadMembers, loadStateBillCoverage } from '../../lib/build-data';
-import { LEGISLATURE_STATES, STATE_CODES, stateName } from '../../lib/format';
+import { loadStateBillCoverage } from '../../lib/build-data';
+import { HOUSE_SEATS, LEGISLATURE_STATES, STATE_CODES, stateName } from '../../lib/format';
 import { cityHref, href, stateHref } from '../../lib/paths';
 
-const members = [...(await loadMembers()).values()].filter((m) => m.current && m.chamber === 'house');
-const seats = new Map<string, number>();
-for (const m of members) if (m.state) seats.set(m.state, (seats.get(m.state) ?? 0) + 1);
 const states = LEGISLATURE_STATES.slice().sort((a, b) => stateName(a).localeCompare(stateName(b)));
 // How many of each state's current-session bills we hold, as Open States counts them.
 const coverage = [...(await loadStateBillCoverage()).values()].sort((a, b) =>
@@ -21,7 +18,7 @@ const pct = (part: number, whole: number) => (whole ? Math.floor((part / whole) 
 const territories = STATE_CODES.filter((c) => !LEGISLATURE_STATES.includes(c));
 // Each tile shows its House seats as a bare number (the legend says so); the full wording is in its label.
 const tiles = LEGISLATURE_STATES.map((code) => {
-  const n = seats.get(code);
+  const n = HOUSE_SEATS[code];
   return {
     code,
     name:
@@ -59,7 +56,7 @@ const tiles = LEGISLATURE_STATES.map((code) => {
       <a class="see-all your-state" id="your-state" hidden href={href('states/')}>
         Your state
       </a>
-      <form class="state-jump" action={href('states/')} onsubmit="return false">
+      <form class="state-jump" id="state-jump" action={href('states/')}>
         <label for="state-pick" class="visually-hidden">
           Go to a state
         </label>
@@ -74,6 +71,7 @@ const tiles = LEGISLATURE_STATES.map((code) => {
             ))}
           </optgroup>
         </select>
+        <button type="submit">Go</button>
       </form>
     </div>
     <div class="panel tiles-panel">
@@ -168,10 +166,13 @@ const tiles = LEGISLATURE_STATES.map((code) => {
   import { stateName } from '../../lib/format';
   import { stateHref } from '../../lib/paths';
 
-  // The menu jumps straight to the chosen state's page.
+  // Go opens the chosen state's page. Choosing alone doesn't: on a keyboard, each arrow
+  // press changes the choice, so the first one would leave the page.
   const pick = document.getElementById('state-pick') as HTMLSelectElement | null;
-  pick?.addEventListener('change', () => {
-    if (pick.value) window.location.href = `${pick.dataset.base}${pick.value}/`;
+  document.getElementById('state-jump')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (pick?.value) window.location.href = `${pick.dataset.base}${pick.value}/`;
+    else pick?.focus();
   });
   // A shortcut to the visitor's own state when their districts are remembered on this device.
   const area = deviceArea();
@@ -247,6 +248,10 @@ const tiles = LEGISLATURE_STATES.map((code) => {
   }
   .legend-note {
     margin: var(--space-3) 0 0;
+  }
+  .state-jump {
+    display: flex;
+    gap: var(--space-2);
   }
   .state-jump select {
     width: auto;

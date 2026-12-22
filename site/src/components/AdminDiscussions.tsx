@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { accountUrl, getClient, getSession, isAdmin } from '../lib/auth';
 import { CITIES, CITY_LIST, cityOf } from '../lib/cities';
 import { hasSupabase } from '../lib/config';
-import { DISCUSSION_COLUMNS, targetHref } from '../lib/discussions';
+import { DISCUSSION_COLUMNS, closesAt, easternDay, opensAt, targetHref } from '../lib/discussions';
 import { formatDate, stateName } from '../lib/format';
 import { discussionHref } from '../lib/paths';
 import { DISCUSSION_STATES } from '../lib/states';
@@ -299,21 +299,21 @@ export default function AdminDiscussions() {
           </div>
           <div class="cluster">
             <div class="field">
-              <label for="d-opens">Opens (optional)</label>
+              <label for="d-opens">Opens (optional; from midnight Eastern)</label>
               <input
                 id="d-opens"
                 type="date"
-                value={draft.opens_at?.slice(0, 10) ?? ''}
-                onInput={(e) => set('opens_at', e.currentTarget.value || null)}
+                value={easternDay(draft.opens_at)}
+                onChange={(e) => set('opens_at', e.currentTarget.value ? opensAt(e.currentTarget.value) : null)}
               />
             </div>
             <div class="field">
-              <label for="d-closes">Closes (optional)</label>
+              <label for="d-closes">Closes (optional; through the end of that day, Eastern)</label>
               <input
                 id="d-closes"
                 type="date"
-                value={draft.closes_at?.slice(0, 10) ?? ''}
-                onInput={(e) => set('closes_at', e.currentTarget.value || null)}
+                value={easternDay(draft.closes_at)}
+                onChange={(e) => set('closes_at', e.currentTarget.value ? closesAt(e.currentTarget.value) : null)}
               />
             </div>
           </div>

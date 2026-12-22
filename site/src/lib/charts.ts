@@ -8,6 +8,25 @@ import { href } from './paths';
 const VOTING_STATES = LEGISLATURE_STATES.filter((c) => c !== 'DC');
 const SEATS = { house: 435, senate: 100 } as const;
 
+/**
+ * Positions for labels beside a chart, nudged apart so each has `gap` to itself: every
+ * label is kept, in order, within `max`. Takes and returns positions in the order given.
+ */
+export function spreadLabels(positions: number[], gap: number, max: number): number[] {
+  const order = positions.map((_, i) => i).sort((a, b) => positions[a]! - positions[b]!);
+  const out = [...positions];
+  order.forEach((i, k) => {
+    if (k > 0) out[i] = Math.max(out[i]!, out[order[k - 1]!]! + gap);
+  });
+  // Anything pushed past the end moves the labels above it back up.
+  let limit = max;
+  for (const i of [...order].reverse()) {
+    out[i] = Math.min(out[i]!, limit);
+    limit = out[i]! - gap;
+  }
+  return out;
+}
+
 interface SeatMember {
   current: boolean;
   chamber: 'house' | 'senate' | null;

@@ -101,8 +101,8 @@ export default function PasskeyPanel() {
                 <strong>{p.friendly_name || 'Passkey'}</strong>
                 <span class="small muted">
                   {' '}
-                  Added {formatDate(p.created_at.slice(0, 10))}
-                  {p.last_used_at && `, last used ${formatDate(p.last_used_at.slice(0, 10))}`}
+                  Added {formatDate(p.created_at)}
+                  {p.last_used_at && `, last used ${formatDate(p.last_used_at)}`}
                 </span>
               </span>
               <button type="button" class="link-button" onClick={() => remove(p)} disabled={busy}>

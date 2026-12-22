@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { dedupeActions } from '../components/ActionTimeline';
 import {
+  HOUSE_SEATS,
+  LEGISLATURE_STATES,
   billDisplayTitle,
   formatDate,
   initials,
@@ -15,6 +17,18 @@ describe('format helpers', () => {
   it('formats calendar dates without timezone drift', () => {
     expect(formatDate('2026-01-01')).toBe('Jan 1, 2026');
     expect(formatDate(null)).toBe('');
+  });
+
+  it('dates a moment by the day it was in Washington', () => {
+    expect(formatDate('2026-06-11T00:15:00+00:00')).toBe('Jun 10, 2026'); // 8:15 pm EDT
+    expect(formatDate('2026-12-11T00:15:00Z')).toBe('Dec 10, 2026'); // 7:15 pm EST
+    expect(formatDate('2026-12-10T12:00:00.000Z')).toBe('Dec 10, 2026');
+  });
+
+  it('gives every state its House seats, 435 in all', () => {
+    expect(Object.values(HOUSE_SEATS).reduce((a, b) => a + b, 0)).toBe(435);
+    expect(Object.keys(HOUSE_SEATS).sort()).toEqual(LEGISLATURE_STATES.filter((c) => c !== 'DC').sort());
+    expect([HOUSE_SEATS.CA, HOUSE_SEATS.TX]).toEqual([52, 38]);
   });
 
   it('describes members', () => {

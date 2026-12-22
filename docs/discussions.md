@@ -47,6 +47,8 @@ enforce residency again, set the repository variable
    the question.
 3. Choose the jurisdiction (United States, Massachusetts or Boston, optionally one
    council district) and whether only residents may vote and write.
+   Opening and closing dates are Eastern: a discussion opens at the start of its
+   opening day and takes votes through the end of its closing day.
 4. Save as **draft**. Drafts are visible only to maintainers.
 5. Open the draft's page (`/discussion/?id=<id>`, linked from the admin list)
    while signed in to the site and to your Pol.is account. With a `site_id`
