@@ -385,6 +385,8 @@ export interface VoteSummary {
   bill_id: string | null;
   /** The official title ("On Passage: H.R. 1, One Big Beautiful Bill Act"); what the vote was on. */
   title?: string | null;
+  /** "1/2", "2/3" or "3/5", where the chamber gives it. */
+  majority_requirement?: string | null;
   yea_total: number;
   nay_total: number;
   present_total: number;
@@ -395,7 +397,7 @@ export interface VoteSummary {
 export const loadVotes = memo(async () =>
   selectAll<VoteSummary>('votes', {
     select:
-      'id,chamber,roll_number,date,question,title,result,bill_id,yea_total,nay_total,present_total,not_voting_total',
+      'id,chamber,roll_number,date,question,title,result,bill_id,majority_requirement,yea_total,nay_total,present_total,not_voting_total',
     congress: `eq.${CURRENT_CONGRESS}`,
     order: 'date.desc.nullslast,id.desc',
   }),

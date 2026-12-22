@@ -25,6 +25,7 @@ import { CITY_LIST } from '../lib/cities';
 import { DEMO } from '../lib/config';
 import { formatDate, stateName } from '../lib/format';
 import { ballotHref, billHref, cityHref, executiveOrderHref, href, scotusCaseHref, voteHref } from '../lib/paths';
+import { thresholdNote } from '../lib/votes';
 
 const [bills, votes, discussions, meetings, orders, cases, outcomes] = await Promise.all([
   loadBills(),
@@ -44,6 +45,7 @@ const recent =
 const laws = bills.filter((b) => b.status === 'law');
 const latestLaw = [...laws].sort((a, b) => (b.latest_action_date ?? '').localeCompare(a.latest_action_date ?? ''))[0];
 const latestVote = votes[0];
+const needed = thresholdNote(latestVote?.majority_requirement);
 const openDiscussions = discussions.filter((d) => d.status === 'open');
 const today = new Date().toISOString().slice(0, 10);
 // The soonest full council meeting in any city we cover.
@@ -114,7 +116,7 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
           </strong>
           <span class="pulse-meta">
             {(latestVote.bill || latestVote.subject) && latestVote.question ? `${latestVote.question} · ` : ''}
-            {latestVote.result} · {latestVote.yea_total}–{latestVote.nay_total}
+            {[latestVote.result, `${latestVote.yea_total}–${latestVote.nay_total}`, needed].filter(Boolean).join(' · ')}
           </span>
           <StackedBar size="sm" segments={voteSegments(latestVote)} />
         </a>
@@ -302,7 +304,7 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
   .hero {
     display: grid;
     gap: var(--space-6);
-    align-items: center;
+    align-items: start;
     padding-block: var(--space-5) var(--space-6);
   }
   @media (min-width: 60rem) {

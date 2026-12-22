@@ -1,6 +1,7 @@
 import { formatDate } from '../lib/format';
 import { voteSegments } from '../lib/charts';
 import { voteHref } from '../lib/paths';
+import { thresholdNote } from '../lib/votes';
 import StackedBar from './viz/StackedBar';
 
 export interface VoteListItemData {
@@ -14,6 +15,7 @@ export interface VoteListItemData {
   nay_total: number;
   present_total?: number;
   not_voting_total?: number;
+  majority_requirement?: string | null;
   /** A member's position, when listing one member's votes. */
   position?: 'yea' | 'nay' | 'present' | 'not_voting';
   /** What the vote was on (lib/votes.ts); left out where it is obvious (a bill's own page). */
@@ -22,6 +24,10 @@ export interface VoteListItemData {
 }
 
 const POSITION: Record<string, string> = { yea: 'Yea', nay: 'Nay', present: 'Present', not_voting: 'Did not vote' };
+
+/** "Failed, 182–150, two-thirds needed" */
+const tally = (v: VoteListItemData) =>
+  [v.result ?? '—', `${v.yea_total}–${v.nay_total}`, thresholdNote(v.majority_requirement)].filter(Boolean).join(', ');
 
 export default function VoteList({ votes }: { votes: VoteListItemData[] }) {
   return (
@@ -43,10 +49,7 @@ export default function VoteList({ votes }: { votes: VoteListItemData[] }) {
                 <a href={voteHref(v.id)}>{[v.bill, v.subject].filter(Boolean).join(': ')}</a>
               </p>
               <p class="vote-about">
-                {v.question ?? 'Roll-call vote'}{' '}
-                <span class="muted">
-                  ({v.result ?? '—'}, {v.yea_total}–{v.nay_total})
-                </span>
+                {v.question ?? 'Roll-call vote'} <span class="muted">({tally(v)})</span>
               </p>
             </>
           ) : (
@@ -56,10 +59,7 @@ export default function VoteList({ votes }: { votes: VoteListItemData[] }) {
                   <strong class={`position-${v.position}`}>{POSITION[v.position]}</strong> ·{' '}
                 </>
               )}
-              <a href={voteHref(v.id)}>{v.question ?? 'Roll-call vote'}</a>{' '}
-              <span class="muted">
-                ({v.result ?? '—'}, {v.yea_total}–{v.nay_total})
-              </span>
+              <a href={voteHref(v.id)}>{v.question ?? 'Roll-call vote'}</a> <span class="muted">({tally(v)})</span>
             </p>
           )}
           <StackedBar size="sm" segments={voteSegments(v)} label={`${v.yea_total} yea, ${v.nay_total} nay`} />

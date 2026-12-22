@@ -39,8 +39,9 @@ about, and take part in moderated public discussions.
   page links the constitutional provisions its sponsor cites as Congress's authority
   to the clause in [Res Publica](https://respublicalibrary.org/), our sister library
   of founding texts.
-- See every roll-call vote: the result, a party-by-party breakdown and how each
-  member voted. The votes page highlights the closest votes.
+- See every roll-call vote: the result, the share needed when it is more than a
+  majority, a party-by-party breakdown and how each member voted. The votes page
+  highlights the closest votes.
 - Look up any member of Congress: photo, contact details, sponsored bills, recent
   votes, and how often they vote and vote with their party.
 - Browse every committee and subcommittee: chair and ranking member, the full

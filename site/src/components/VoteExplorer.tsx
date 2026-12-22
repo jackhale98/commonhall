@@ -18,6 +18,7 @@ const toItem = (r: VoteRow): VoteListItemData => ({
   id: r.i,
   chamber: r.c,
   roll_number: r.r,
+  majority_requirement: r.m,
   date: r.d,
   question: r.q,
   result: r.res,

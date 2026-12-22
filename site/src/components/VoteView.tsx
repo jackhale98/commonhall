@@ -1,7 +1,7 @@
 import { safeUrl } from '@civic/congress-client/safe-url';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { parseBillId, parseVoteId } from '@civic/congress-client/ids';
-import { billNumberLabel, formatDateTime, partyLabel, stateName } from '../lib/format';
+import { billDisplayTitle, billNumberLabel, formatDateTime, partyLabel, stateName } from '../lib/format';
 import { savedDistricts, type SavedDistricts } from '../lib/auth';
 import { billHref } from '../lib/paths';
 import { select } from '../lib/rest';
@@ -33,6 +33,9 @@ export interface Vote {
   source_url: string | null;
 }
 
+const VOTE_COLUMNS =
+  'id,chamber,congress,session,roll_number,date,question,title,vote_type,majority_requirement,result,bill_id,amendment,yea_total,nay_total,present_total,not_voting_total,source_url';
+
 export type Position = 'yea' | 'nay' | 'present' | 'not_voting';
 export interface Row {
   member_id: string;
@@ -50,12 +53,14 @@ export const POSITION_LABELS: Record<Position, string> = {
 
 interface Props {
   /** Prerendered data (demo mode); otherwise the vote is loaded from ?id=. */
-  initial?: { vote: Vote; rows: Row[] };
+  initial?: { vote: Vote; rows: Row[]; billTitle?: string | null };
 }
 
 export default function VoteView({ initial }: Props) {
   const [vote, setVote] = useState<Vote | null>(initial?.vote ?? null);
   const [rows, setRows] = useState<Row[]>(initial?.rows ?? []);
+  // The bill's short title: the heading, since "On Passage" doesn't say what passed.
+  const [billTitle, setBillTitle] = useState<string | null>(initial?.billTitle ?? null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'invalid' | 'error'>(
     initial ? 'ready' : 'loading',
   );
@@ -74,12 +79,22 @@ export default function VoteView({ initial }: Props) {
     const id = new URLSearchParams(window.location.search).get('id') ?? '';
     if (!parseVoteId(id)) return setState('invalid');
     (async () => {
-      const [v] = await select<Vote>('votes', { id: `eq.${id}` });
+      const [v] = await select<Vote>('votes', { id: `eq.${id}`, select: VOTE_COLUMNS });
       if (!v) return setState('missing');
-      const positions = await select<Row>('vote_positions', {
-        vote_id: `eq.${id}`,
-        select: 'member_id,position,party,member:members(bioguide_id,name,party,state,district,chamber)',
-      });
+      const [positions, bills] = await Promise.all([
+        select<Row>('vote_positions', {
+          vote_id: `eq.${id}`,
+          select: 'member_id,position,party,member:members(bioguide_id,name,party,state,district,chamber)',
+        }),
+        // The vote still shows without it.
+        v.bill_id
+          ? select<{ short_title: string | null; title: string }>('bills', {
+              id: `eq.${v.bill_id}`,
+              select: 'short_title,title',
+            }).catch(() => [])
+          : [],
+      ]);
+      setBillTitle(bills[0] ? billDisplayTitle(bills[0]) : null);
       setVote(v);
       setRows(positions);
       setState('ready');
@@ -113,7 +128,7 @@ export default function VoteView({ initial }: Props) {
   const chamber = vote.chamber === 'house' ? 'House' : 'Senate';
   // What the vote was on ("Keith Sonderling to be Secretary of Labor"), as the heading;
   // the formal question ("On the Nomination PN1129") under it.
-  const subject = voteAbout(vote).subject;
+  const subject = voteAbout(vote, billTitle).subject;
   const yours = mine?.state
     ? rows.filter(
         (r) =>

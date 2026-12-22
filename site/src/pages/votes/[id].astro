@@ -3,13 +3,15 @@
 // Supabase project, votes are client-rendered at /vote/?id=… instead.
 import VoteView, { type Row, type Vote } from '../../components/VoteView';
 import Base from '../../layouts/Base.astro';
-import { loadMembers, loadPositionsByVote } from '../../lib/build-data';
+import { loadBills, loadMembers, loadPositionsByVote } from '../../lib/build-data';
 import { DEMO } from '../../lib/config';
+import { billDisplayTitle } from '../../lib/format';
 import demoData from '../../data/demo.json';
 
 export async function getStaticPaths() {
   if (!DEMO) return [];
-  const [members, byVote] = await Promise.all([loadMembers(), loadPositionsByVote()]);
+  const [members, byVote, bills] = await Promise.all([loadMembers(), loadPositionsByVote(), loadBills()]);
+  const titles = new Map(bills.map((b) => [b.id, billDisplayTitle(b)]));
   return (demoData.votes as unknown as Vote[]).map((vote) => {
     const rows: Row[] = (byVote.get(vote.id) ?? []).map((p) => {
       const m = members.get(p.member_id);
@@ -29,21 +31,22 @@ export async function getStaticPaths() {
           : null,
       };
     });
-    return { params: { id: vote.id }, props: { vote, rows } };
+    return { params: { id: vote.id }, props: { vote, rows, billTitle: titles.get(vote.bill_id ?? '') ?? null } };
   });
 }
 
 interface Props {
   vote: Vote;
   rows: Row[];
+  billTitle: string | null;
 }
 
-const { vote, rows } = Astro.props;
+const { vote, rows, billTitle } = Astro.props;
 const title = `${vote.chamber === 'house' ? 'House' : 'Senate'} roll call ${vote.roll_number}`;
 ---
 
 <Base title={title} description={vote.question ?? title} section="bills">
-  <VoteView client:visible initial={{ vote, rows }} />
+  <VoteView client:visible initial={{ vote, rows, billTitle }} />
 </Base>
 
 <style is:global>

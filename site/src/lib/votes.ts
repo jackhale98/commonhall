@@ -23,6 +23,14 @@ export function voteAbout(
   return { bill, subject };
 }
 
+/**
+ * "two-thirds needed", for a vote that takes more than a majority: without it,
+ * "Failed · 182–150" reads as a mistake. Null for an ordinary vote.
+ */
+export function thresholdNote(requirement: string | null | undefined): string | null {
+  return requirement === '2/3' ? 'two-thirds needed' : requirement === '3/5' ? 'three-fifths needed' : null;
+}
+
 /** The compact row votes.json serves to the votes explorer. */
 export interface VoteRow {
   /** Vote id. */
@@ -37,6 +45,8 @@ export interface VoteRow {
   n: number;
   b: string | null;
   s: string | null;
+  /** The share needed, when more than a majority ("2/3"). */
+  m?: string;
 }
 
 /** A vote (with what it was on) as a VoteRow. */
@@ -50,6 +60,7 @@ export function voteRow(
     result: string | null;
     yea_total: number;
     nay_total: number;
+    majority_requirement?: string | null;
   } & VoteAbout,
 ): VoteRow {
   return {
@@ -63,6 +74,7 @@ export function voteRow(
     n: v.nay_total,
     b: v.bill ?? null,
     s: v.subject ?? null,
+    ...(thresholdNote(v.majority_requirement) && { m: v.majority_requirement! }),
   };
 }
 
