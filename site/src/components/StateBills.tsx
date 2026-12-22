@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { STATE_BILL_COLUMNS, type StateBill } from '../lib/types';
 import { stateBillHref } from '../lib/paths';
 import { formatDate, tidyTitle } from '../lib/format';
+import { latestOnly } from '../lib/latest';
 import { selectWithCount } from '../lib/rest';
+import { stateBillSearch } from '../lib/state-bill-search';
 import { STATE_BILL_FILLER_PG } from '../lib/state-filler';
 
 const PAGE = 10;
@@ -26,6 +28,10 @@ export default function StateBills({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState<number | null>(initialTotal ?? null);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Bumped by "Try again" to repeat the same request.
+  const [attempt, setAttempt] = useState(0);
+  const requests = useRef(latestOnly()).current;
   const first = useRef(true);
 
   useEffect(() => {
@@ -39,26 +45,33 @@ export default function StateBills({
       first.current = false;
       return;
     }
+    const isLatest = requests.next();
     setLoading(true);
-    const term = q.trim().replace(/[*,()]/g, ' ');
+    setFailed(false);
+    const match = stateBillSearch(q);
     selectWithCount<StateBill>('state_bills', {
       select: STATE_BILL_COLUMNS,
       state: `eq.${state}`,
       // Browsing leaves out agency reports filed like bills; a search finds everything.
-      ...(term
-        ? { or: `(title.ilike.*${term}*,identifier.ilike.*${term}*)` }
-        : { title: `not.imatch.${STATE_BILL_FILLER_PG}` }),
+      ...(match ? { or: match } : { title: `not.imatch.${STATE_BILL_FILLER_PG}` }),
       order: 'latest_action_date.desc.nullslast,id.asc',
       limit: size,
       offset: (page - 1) * size,
     })
       .then(({ rows, count }) => {
+        if (!isLatest()) return;
         setBills(rows);
         setTotal(count);
+        setLoading(false);
       })
-      .catch(() => setTotal(0))
-      .finally(() => setLoading(false));
-  }, [q, page, state, size]);
+      .catch(() => {
+        if (!isLatest()) return;
+        setBills([]);
+        setTotal(null);
+        setFailed(true);
+        setLoading(false);
+      });
+  }, [q, page, state, size, attempt]);
 
   return (
     <div>
@@ -85,8 +98,17 @@ export default function StateBills({
           </button>
         </div>
       </form>
-      {bills.length === 0 ? (
-        <p class="muted">{loading ? 'Loading…' : 'No state bills loaded yet.'}</p>
+      {failed ? (
+        <p class="notice error" role="alert">
+          State bills couldn’t be loaded.{' '}
+          <button type="button" class="link-button" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
+      ) : bills.length === 0 ? (
+        <p class="muted" role="status">
+          {loading ? 'Loading…' : q.trim() ? `No state bills match “${q.trim()}”.` : 'No state bills loaded yet.'}
+        </p>
       ) : (
         <div class="panel">
           <ul class="list" aria-busy={loading}>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseBillId } from '@civic/congress-client/ids';
 import { getClient, hasStoredSession } from '../lib/auth';
@@ -18,6 +18,8 @@ import {
   voteHref,
 } from '../lib/paths';
 import { LEVELS, legislatorFilter, type Level } from '../lib/feed-filters';
+import { FEED_COLUMNS, addPage, feedDate } from '../lib/feed-page';
+import { latestOnly } from '../lib/latest';
 import { voteSubject } from '../lib/vote-subject';
 import FollowPitch from './FollowPitch';
 import Loader from './Loader';
@@ -122,12 +124,16 @@ export default function FeedView({ compact = false }: Props) {
   // Within Legislators: members of Congress, state legislators or city councilors.
   const [level, setLevel] = useState<Level>('');
   const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState<'' | 'busy' | 'failed'>('');
+  // Rows read so far, which differs from the rows shown once a repeat is dropped.
+  const offset = useRef(0);
+  const requests = useRef(latestOnly()).current;
   const [follows, setFollows] = useState<number | null>(null);
 
   async function load(client: SupabaseClient, offset: number) {
     let query = client
       .from('feed')
-      .select('*')
+      .select(FEED_COLUMNS)
       .order('occurred_at', { ascending: false })
       .order('id', { ascending: false })
       .range(offset, offset + (compact ? 5 : PAGE) - 1);
@@ -138,7 +144,7 @@ export default function FeedView({ compact = false }: Props) {
     if (filter === 'local') query = query.eq('target_type', 'local_matter');
     const { data, error } = await query;
     if (error) throw error;
-    const rows = (data ?? []) as FeedItem[];
+    const rows = (data ?? []) as unknown as FeedItem[];
     // Names and photos for the people the entries mention: one small query per kind.
     const want = (type: string) => [
       ...new Set(
@@ -176,13 +182,15 @@ export default function FeedView({ compact = false }: Props) {
       setState('signed-out');
       return;
     }
-    let cancelled = false;
+    const isLatest = requests.next();
+    setLoadingMore('');
     (async () => {
       const client = await getClient();
       const { data } = await client.auth.getSession();
       if (!data.session) return setState('signed-out');
       const rows = await load(client, 0);
-      if (cancelled) return;
+      if (!isLatest()) return;
+      offset.current = rows.length;
       setItems(rows);
       setMore(!compact && rows.length === PAGE);
       setState('ready');
@@ -196,17 +204,24 @@ export default function FeedView({ compact = false }: Props) {
           .from('feed_reads')
           .upsert({ user_id: data.session.user.id, last_seen_at: new Date().toISOString() });
       }
-    })().catch(() => !cancelled && setState('error'));
-    return () => {
-      cancelled = true;
-    };
+    })().catch(() => isLatest() && setState('error'));
   }, [filter, level]);
 
   async function loadMore() {
-    const client = await getClient();
-    const rows = await load(client, items.length);
-    setItems((prev) => [...prev, ...rows]);
-    setMore(rows.length === PAGE);
+    if (loadingMore === 'busy') return;
+    const isLatest = requests.next();
+    setLoadingMore('busy');
+    try {
+      const rows = await load(await getClient(), offset.current);
+      // Another filter was chosen meanwhile: these rows aren't for it.
+      if (!isLatest()) return;
+      offset.current += rows.length;
+      setItems((prev) => addPage(prev, rows));
+      setMore(rows.length === PAGE);
+      setLoadingMore('');
+    } catch {
+      if (isLatest()) setLoadingMore('failed');
+    }
   }
 
   if (state === 'loading') return compact ? null : <Loader label="Loading your feed" />;
@@ -306,7 +321,7 @@ export default function FeedView({ compact = false }: Props) {
                       <span>{TARGET_LABELS[item.target_type]}</span>
                     )}
                     {chamber && <span>{chamber}</span>}
-                    <time datetime={item.occurred_at}>{formatDate(item.occurred_at)}</time>
+                    <time datetime={item.occurred_at}>{formatDate(feedDate(item))}</time>
                     {item.unread && <span class="badge">New</span>}
                   </p>
                   {isVote ? (
@@ -364,9 +379,15 @@ export default function FeedView({ compact = false }: Props) {
       )}
       {more && (
         <p>
-          <button type="button" onClick={loadMore}>
-            Load more
+          <button type="button" onClick={loadMore} disabled={loadingMore === 'busy'}>
+            {loadingMore === 'busy' ? 'Loading…' : loadingMore === 'failed' ? 'Try again' : 'Load more'}
           </button>
+          {loadingMore === 'failed' && (
+            <span class="small muted" role="alert">
+              {' '}
+              Couldn’t load more.
+            </span>
+          )}
         </p>
       )}
     </section>

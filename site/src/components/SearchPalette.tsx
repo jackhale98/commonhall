@@ -108,18 +108,26 @@ export default function SearchPalette() {
   const [q, setQ] = useState('');
   const [index, setIndex] = useState<ReturnType<typeof prepare<Searchable>> | null>(null);
   const [active, setActive] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
   const [live, setLive] = useState<{ q: string; items: Searchable[] }>({ q: '', items: [] });
 
   // Ask the database for matching bills once typing pauses.
   useEffect(() => {
     const term = q.trim();
     if (!hasSupabase || term.length < 2) return;
+    // Typing on retires a search already sent, not just one still waiting to go.
+    let stale = false;
     const timer = setTimeout(() => {
       Promise.all([liveLegislators(term).catch(() => []), liveBills(term).catch(() => [])])
-        .then(([people, bills]) => setLive({ q: term, items: [...people, ...bills] }))
+        .then(([people, bills]) => {
+          if (!stale) setLive({ q: term, items: [...people, ...bills] });
+        })
         .catch(() => undefined);
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [q]);
 
   const open = () => {
@@ -199,19 +207,19 @@ export default function SearchPalette() {
     if (e.key === 'Escape') {
       e.preventDefault();
       dialog.current?.close();
-    } else if (e.key === 'ArrowDown') {
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setActive((a) => Math.min(a + 1, results.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActive((a) => Math.max(a - 1, 0));
+      const next = Math.max(0, Math.min(active + (e.key === 'ArrowDown' ? 1 : -1), results.length - 1));
+      setActive(next);
+      // The list scrolls: keep what Enter will open in sight.
+      list.current?.children[next]?.scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter' && results[active]) {
       e.preventDefault();
       go(results[active]!.h);
     }
   };
 
-  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
   return (
     <>
@@ -260,14 +268,15 @@ export default function SearchPalette() {
             </button>
           </div>
           <p class="palette-heading">{q.trim() ? 'Results' : 'Jump to'}</p>
-          <ul id="palette-results" role="listbox" class="palette-results">
+          <ul id="palette-results" ref={list} role="listbox" class="palette-results">
             {results.map((r, i) => (
               <li
                 id={`palette-opt-${i}`}
                 role="option"
                 aria-selected={i === active}
                 class={i === active ? 'is-active' : ''}
-                onMouseEnter={() => setActive(i)}
+                // Moving the pointer picks a row; the list scrolling under a still pointer doesn't.
+                onMouseMove={() => setActive(i)}
                 onClick={() => go(r.h)}
               >
                 <span class={`palette-kind kind-${r.k}`}>{r.k === 'all' ? 'All bills' : KIND_LABEL[r.k]}</span>

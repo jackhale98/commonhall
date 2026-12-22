@@ -37,6 +37,8 @@ const uniqueHosts = (urls: string[]) => urls.filter((u, i) => urls.findIndex((v)
 
 const BILL_COLUMNS = 'id,session,identifier,title,latest_action_date,latest_action_text';
 const PAGE = 10;
+/** The most votes or bills loaded for one legislator, newest first (sorted by the database). */
+const CAP = 500;
 
 interface CastVote {
   option: string;
@@ -63,6 +65,7 @@ export default function StateLegislatorView() {
   const [votesShown, setVotesShown] = useState(PAGE);
   const [unity, setUnity] = useState<{ party_votes: number; with_party: number } | null>(null);
   const [shown, setShown] = useState(PAGE);
+  const [capped, setCapped] = useState(false);
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
 
   useEffect(() => {
@@ -82,19 +85,22 @@ export default function StateLegislatorView() {
         select<{ is_primary: boolean; bill: Omit<SponsoredBill, 'primary'> | null }>('state_bill_sponsors', {
           person_id: `eq.${id}`,
           select: `is_primary,bill:state_bills(${BILL_COLUMNS})`,
-          limit: 500,
+          order: 'bill(latest_action_date).desc.nullslast,bill_id.asc',
+          limit: CAP,
         }),
         // Bills stored before every sponsor was kept still name their main sponsor.
         select<Omit<SponsoredBill, 'primary'>>('state_bills', {
           primary_sponsor_id: `eq.${id}`,
           select: BILL_COLUMNS,
-          limit: 500,
+          order: 'latest_action_date.desc.nullslast,id.asc',
+          limit: CAP,
         }),
         // Roll calls are kept for first-class states (Massachusetts, Connecticut).
         select<CastVote>('state_vote_positions', {
           person_id: `eq.${id}`,
           select: 'option,vote:state_votes(id,vote_date,motion,result,bill:state_bills(id,identifier,title))',
-          limit: 500,
+          order: 'vote(vote_date).desc.nullslast,vote_id.asc',
+          limit: CAP,
         }).catch(() => [] as CastVote[]),
         select<{ party_votes: number; with_party: number }>('state_party_unity', {
           person_id: `eq.${id}`,
@@ -106,6 +112,7 @@ export default function StateLegislatorView() {
           .filter((v) => v.vote)
           .sort((a, b) => (b.vote!.vote_date ?? '').localeCompare(a.vote!.vote_date ?? '')),
       );
+      setCapped(sponsorRows.length === CAP || primaryRows.length === CAP);
       setUnity(unityRows[0] ?? null);
       const byId = new Map<string, SponsoredBill>();
       for (const b of primaryRows) byId.set(b.id, { ...b, primary: true });
@@ -257,6 +264,7 @@ export default function StateLegislatorView() {
         ) : (
           <>
             <p class="small muted">
+              {capped && `The ${CAP} with the latest action: `}
               {primaryCount.toLocaleString()} as lead sponsor
               {bills.length > primaryCount && `, ${(bills.length - primaryCount).toLocaleString()} as co-sponsor`}
             </p>

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { SEARCH_CAP, matchCount } from '../lib/bill-search';
+import { latestOnly } from '../lib/latest';
 import { BILL_STATUSES, STATUS_LABELS } from '@civic/congress-client/status';
 import { memberHref } from '../lib/paths';
 import { EXACT_COUNT_LIMIT, RestError, inList, rpc, selectWithCount, type Params } from '../lib/rest';
@@ -116,6 +118,9 @@ function writeFilters(f: Filters) {
 
 const isDefault = (f: Filters) => unfiltered(f) && f.scope === 'moving' && f.sort === 'latest' && f.page === 1;
 
+/** Has a filter beside the search words. */
+const narrowed = (f: Filters) => !unfiltered({ ...f, q: '' });
+
 /** An estimated count to three significant figures: 12,345 → "12,300". */
 const roughly = (n: number) => Number(n.toPrecision(3)).toLocaleString();
 
@@ -152,19 +157,25 @@ export default function BillExplorer({
   const [total, setTotal] = useState<number | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [error, setError] = useState('');
-  const request = useRef(0);
+  const requests = useRef(latestOnly()).current;
+  // The search box as typed; it joins the filters on Enter, or with the next filter change.
+  const [draft, setDraft] = useState('');
   const [hydrated, setHydrated] = useState(false);
   // Phones show status and topic; chamber, party, sort and discussions sit behind "More filters".
   const [moreFilters, setMoreFilters] = useState(false);
 
   useEffect(() => {
-    setFilters(readFilters());
+    const fromUrl = readFilters();
+    setFilters(fromUrl);
+    setDraft(fromUrl.q);
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
     writeFilters(filters);
+    // Every change, even one that needs no request, retires the requests before it.
+    const isLatest = requests.next();
     if (isDefault(filters) && !local) {
       setBills(initial);
       setTotal(initialTotal ?? null);
@@ -178,7 +189,6 @@ export default function BillExplorer({
       setState('idle');
       return;
     }
-    const id = ++request.current;
     setState('loading');
     (async () => {
       try {
@@ -186,8 +196,8 @@ export default function BillExplorer({
         let rows: Bill[];
         let count: number;
         if (filters.q.trim()) {
-          // Ranked full-text search; filters apply to the top 200 matches.
-          rows = await rpc<Bill[]>('search_bills', { q: filters.q.trim(), max_results: 200 }, params);
+          // Ranked full-text search; filters apply to the top matches (the count says so).
+          rows = await rpc<Bill[]>('search_bills', { q: filters.q.trim(), max_results: SEARCH_CAP }, params);
           count = rows.length;
           rows = rows.slice((filters.page - 1) * PAGE_SIZE, filters.page * PAGE_SIZE);
         } else {
@@ -204,12 +214,12 @@ export default function BillExplorer({
           rows = result.rows;
           count = result.count;
         }
-        if (id !== request.current) return;
+        if (!isLatest()) return;
         setBills(rows);
         setTotal(count);
         setState('idle');
       } catch (e) {
-        if (id !== request.current) return;
+        if (!isLatest()) return;
         setError(
           e instanceof RestError && e.status === 400 ? 'That search could not be understood.' : 'Could not load bills.',
         );
@@ -218,7 +228,7 @@ export default function BillExplorer({
     })();
   }, [filters, hydrated]);
 
-  const update = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, page: 1, ...patch }));
+  const update = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, q: draft.trim(), page: 1, ...patch }));
   const lastPage = total === null ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -228,8 +238,7 @@ export default function BillExplorer({
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
-          const q = new FormData(e.currentTarget as HTMLFormElement).get('q');
-          update({ q: String(q ?? '') });
+          update({});
         }}
       >
         <div class="explorer-query">
@@ -240,7 +249,14 @@ export default function BillExplorer({
             <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
             <path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
-          <input id="bills-q" name="q" type="search" value={filters.q} placeholder="Keyword or bill #" />
+          <input
+            id="bills-q"
+            name="q"
+            type="search"
+            value={draft}
+            placeholder="Keyword or bill #"
+            onInput={(e) => setDraft(e.currentTarget.value)}
+          />
           <button type="submit" class="primary">
             Search
           </button>
@@ -336,7 +352,14 @@ export default function BillExplorer({
             {moreFilters ? 'Fewer filters' : 'More filters'}
           </button>
           {!isDefault({ ...filters, page: 1 }) && (
-            <button type="button" class="link-button clear-filters" onClick={() => setFilters(EMPTY)}>
+            <button
+              type="button"
+              class="link-button clear-filters"
+              onClick={() => {
+                setDraft('');
+                setFilters(EMPTY);
+              }}
+            >
               Clear all
             </button>
           )}
@@ -359,7 +382,9 @@ export default function BillExplorer({
             ? error
             : total === null
               ? 'Most recently active bills'
-              : `${total > EXACT_COUNT_LIMIT && !isDefault(filters) ? `About ${roughly(total)}` : total.toLocaleString()} ${total === 1 ? 'bill' : 'bills'}${filters.q ? ' matching' : movingOnly(filters) ? ' that moved past committee, latest action first' : ''}`}
+              : filters.q && !local
+                ? matchCount(total, narrowed(filters))
+                : `${total > EXACT_COUNT_LIMIT && !isDefault(filters) ? `About ${roughly(total)}` : total.toLocaleString()} ${total === 1 ? 'bill' : 'bills'}${filters.q ? ' matching' : movingOnly(filters) ? ' that moved past committee, latest action first' : ''}`}
         {state === 'idle' && unfiltered(filters) && (
           <>
             {' · '}

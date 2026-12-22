@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { latestOnly } from '../lib/latest';
 import { HIDDEN_MATTER_TYPES, hiddenTypesFilter } from '../lib/local';
 import { rpc, selectWithCount, type Params } from '../lib/rest';
 import { LOCAL_MATTER_COLUMNS, type LocalMatter } from '../lib/types';
@@ -54,6 +55,11 @@ export default function LocalMatters({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState<number | null>(initialTotal ?? null);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Bumped by "Try again" to repeat the same request.
+  const [attempt, setAttempt] = useState(0);
+  const listRequests = useRef(latestOnly()).current;
+  const facetRequests = useRef(latestOnly()).current;
   const [size, setSize] = useState(PAGE);
   const [mounted, setMounted] = useState(false);
   // Counts given the other filters; starts from the build's overall counts.
@@ -76,6 +82,7 @@ export default function LocalMatters({
       first.current = false;
       return;
     }
+    const isLatest = listRequests.next();
     const term = filters.q.trim();
     if (local) {
       // Demo build: filter the bundled list (sponsor filtering needs the database).
@@ -101,6 +108,7 @@ export default function LocalMatters({
       : LOCAL_MATTER_COLUMNS;
     if (filters.sponsor) where['local_matter_sponsors.official_id'] = `eq.${filters.sponsor}`;
     setLoading(true);
+    setFailed(false);
     const request = term
       ? rpc<LocalMatter[]>(
           'search_local_matters',
@@ -117,18 +125,24 @@ export default function LocalMatters({
         });
     request
       .then(({ rows, count }) => {
+        if (!isLatest()) return;
         setMatters(rows);
         setTotal(count);
+        setLoading(false);
       })
       .catch(() => {
+        if (!isLatest()) return;
+        // Not "0 matters": we don't know how many there are.
         setMatters([]);
-        setTotal(0);
-      })
-      .finally(() => setLoading(false));
-  }, [filters, page]);
+        setTotal(null);
+        setFailed(true);
+        setLoading(false);
+      });
+  }, [filters, page, attempt]);
 
   useEffect(() => {
     if (local) return;
+    const isLatest = facetRequests.next();
     rpc<{ facet: string; value: string; n: number }[]>('local_matter_facets', {
       p_city: city,
       p_type: filters.type || null,
@@ -138,6 +152,7 @@ export default function LocalMatters({
       p_exclude_types: hiding ? HIDDEN_MATTER_TYPES : null,
     })
       .then((rows) => {
+        if (!isLatest()) return;
         const pick = (facet: string) =>
           rows
             .filter((r) => r.facet === facet)
@@ -277,8 +292,17 @@ export default function LocalMatters({
           {filters.q && total >= 200 && ' (top 200 search results)'}
         </p>
       )}
-      {matters.length === 0 ? (
-        <p class="muted">{loading ? 'Loading…' : 'No matters match these filters.'}</p>
+      {failed ? (
+        <p class="notice error" role="alert">
+          The council’s matters couldn’t be loaded.{' '}
+          <button type="button" class="link-button" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
+      ) : matters.length === 0 ? (
+        <p class="muted">
+          {loading ? 'Loading…' : active ? 'No matters match these filters.' : 'No matters loaded yet.'}
+        </p>
       ) : (
         <ul class={`list trimmable${mounted ? ' is-live' : ''}`} aria-busy={loading}>
           {matters.slice(0, size).map((m) => (
