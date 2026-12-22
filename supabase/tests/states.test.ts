@@ -7,7 +7,9 @@ import {
   COPY_STATE_DATA_JOB,
   copyStateData,
   type CopyStateDataCursor,
-  dailyBudget,
+  GEO_API,
+  GEO_DAILY_SHARE,
+  openStatesSyncBudget,
   findReps,
   runJob,
   syncStates,
@@ -50,6 +52,9 @@ class FakeOpenStates {
   };
   bills: Record<string, FakeBill[]> = { tx: [], ca: [] };
   requests: URL[] = [];
+  /** The session listed ahead for a state. */
+  upcoming: Record<string, object> = {};
+  endOld = '2027-12-31';
 
   addBills(
     state: string,
@@ -88,7 +93,8 @@ class FakeOpenStates {
           name: s.toUpperCase(),
           classification: 'state',
           legislative_sessions: [
-            { identifier: id, name: id, classification: 'primary', start_date: '2025-01-01', end_date: '2027-12-31' },
+            { identifier: id, name: id, classification: 'primary', start_date: '2025-01-01', end_date: this.endOld },
+            ...(this.upcoming[s] ? [this.upcoming[s]] : []),
           ],
         })),
         pagination: { per_page: 52, page: 1, max_page: 1, total_items: 2 },
@@ -489,6 +495,41 @@ describe('sync-state', () => {
     await sql`delete from public.discussion_requests_anon where target_type = 'state_bill'`;
   });
 
+  it('moves to the next session on its start date, and never back', async () => {
+    const api = new FakeOpenStates();
+    api.addBills('tx', 3);
+    await runState(api, 1000, ['TX']);
+    const old = api.sessions.tx!;
+    // The next session is listed ahead, as Texas's was in December 2026.
+    api.upcoming.tx = {
+      identifier: '90R',
+      name: '90th Legislature (2027)',
+      classification: 'regular',
+      start_date: '2027-01-12',
+      end_date: '2027-05-31',
+    };
+    api.endOld = '2026-06-02';
+    const recheck = () =>
+      sql`update public.sync_state set cursor = jsonb_set(cursor, '{sessionsCheckedAt}', '"2026-01-01T00:00:00Z"') where job = ${STATE_JOB}`;
+    const held = async () => {
+      const [row] = await sql<{ cursor: StateCursor }[]>`
+        select cursor from public.sync_state where job = ${STATE_JOB}`;
+      return row!.cursor.sessions?.TX;
+    };
+    await recheck();
+    await runState(api, 1000, ['TX'], '2026-12-22T07:00:00Z');
+    expect(await held()).toBe(old);
+    expect(await sql`select 1 from public.state_bills where state = 'TX'`).toHaveLength(3);
+    await recheck();
+    await runState(api, 1000, ['TX'], '2027-01-12T07:00:00Z');
+    expect(await held()).toBe('90R');
+    expect(await sql`select 1 from public.state_bills where state = 'TX'`).toHaveLength(0);
+    // A state that had already moved ahead before this rule stays where it is.
+    await recheck();
+    await runState(api, 1000, ['TX'], '2026-12-23T07:00:00Z');
+    expect(await held()).toBe('90R');
+  });
+
   it('writes the same bills to the data Worker (D1), with parties on roll calls', async () => {
     const data = fakeDataWorker();
     const api = new FakeOpenStates();
@@ -641,9 +682,13 @@ describe('sync-state', () => {
     expect(data.db.prepare('select count(*) as n from state_bills').get()).toEqual(before);
   });
 
-  it('respects the daily request budget', async () => {
-    await sql`select public.record_api_usage(${OPENSTATES_API}, 440)`;
-    const budget = await dailyBudget(sql, OPENSTATES_API, 450, 200);
+  it('respects the daily request budget, less the share kept for address lookups', async () => {
+    expect((await openStatesSyncBudget(sql, 450, 10_000)).limit).toBe(450 - GEO_DAILY_SHARE);
+    expect((await openStatesSyncBudget(sql, 450, 200)).limit).toBe(200);
+    // Lookups are charged under both names; they don't come out of the sync's share.
+    await sql`select public.record_api_usage(${OPENSTATES_API}, ${440 - GEO_DAILY_SHARE + 20})`;
+    await sql`select public.record_api_usage(${GEO_API}, 20)`;
+    const budget = await openStatesSyncBudget(sql, 450, 200);
     expect(budget.limit).toBe(10);
     const api = new FakeOpenStates();
     api.addBills('tx', 300);
@@ -652,6 +697,13 @@ describe('sync-state', () => {
     expect(api.requests.length).toBeLessThanOrEqual(10);
     const cursor = result.cursor as StateCursor;
     expect(cursor.bills?.TX?.filled).not.toBe(true); // resumes next night
+  });
+
+  it('records a run that finds the day’s budget spent as a clean one', async () => {
+    const api = new FakeOpenStates();
+    const result = await runState(api, 0);
+    expect(result.status).toBe('ok');
+    expect(api.requests).toHaveLength(0);
   });
 
   it('lets users follow state bills and see their actions', async () => {
@@ -918,6 +970,26 @@ describe('find my reps', () => {
     const result = await findReps(sql, { census: census() }, '1100 Congress Ave, Austin, TX 78701', 119);
     expect(result!.stateSource).toBe('database');
     expect(result!.stateLegislators.map((l) => l.name).sort()).toEqual(['Gina Hinojosa', 'Sarah Eckhardt']);
+  });
+
+  it('matches districts in the database once the day’s share of lookups is used', async () => {
+    const api = new FakeOpenStates();
+    const p = api.people.tx![0]!;
+    await sql`
+      insert into public.state_legislators (id, name, party, state, chamber, district, current)
+      values (${p.id}, ${p.name}, ${p.party}, 'TX', ${p.chamber}, ${p.district}, true)`;
+    await sql`
+      insert into public.api_usage (api, hour, requests)
+      values (${GEO_API}, date_trunc('day', now()), ${GEO_DAILY_SHARE})`;
+    const result = await findReps(
+      sql,
+      { census: census(), openstates: () => api.client() },
+      '1100 Congress Ave, Austin, TX 78701',
+      119,
+    );
+    expect(api.requests).toHaveLength(0);
+    expect(result!.stateSource).toBe('database');
+    expect(result!.stateLegislators.map((l) => l.name)).toEqual([p.name]);
   });
 
   it('returns null for an address the Census cannot match', async () => {

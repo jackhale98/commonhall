@@ -312,7 +312,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | `sync-finance` | hourly | Campaign finance summaries from OpenFEC for members whose figures are over a week old |
 | `sync-executive` | hourly | Executive orders from the Federal Register and presidential nominations from Congress.gov |
 | `sync-scotus` | hourly | U.S. Supreme Court decisions, syllabi and separate opinions from CourtListener (Res Publica shares the token) |
-| `sync-state` | hourly (daily Open States budget) | State bills, Massachusetts and Connecticut first (with histories and floor roll calls) |
+| `sync-state` | hourly (daily Open States budget, less the share for address lookups) | Each state's current session's bills, Massachusetts and Connecticut first (with histories and floor roll calls) |
 | `sync-boston` | every 15 minutes | Council meetings, matters, sponsors and councilors |
 | `sync-boston-311` | daily | Boston 311 request counts per day, council district and type, from both of the city's 311 systems (Analyze Boston) |
 | `sync-boston-zba` | daily | Boston Zoning Board of Appeal cases: open appeals and those heard in the last year |
@@ -336,7 +336,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | Load Worcester budget (GitHub Action) | monthly | Worcester's capital budget and operating revenue and spending summaries from the city's PDFs, checked against their printed totals |
 | Load Supreme Court Database (GitHub Action) | monthly | Who won each Supreme Court case, the disposition, the vote split and the provision considered, from the Supreme Court Database |
 | Load council districts (GitHub Action) | on demand | A city's council districts (or boundary) for the district maps and address lookups; run once per city and after redistricting |
-| Load state people and committees (GitHub Action) | weekly | Legislators' offices, phones and links; every state's committees and members |
+| Load state people and committees (GitHub Action) | weekly | Every state's legislators (name, party, seat, offices, phones, links), committees and members |
 | Nightly rebuild | daily | Rebuilds the website so new notable items get their own page |
 | `refresh-member-stats` | every 30 minutes | Database job: recomputes members' vote statistics |
 | `trim-past-congresses` | monthly | Database job: from two months after a Congress ends, deletes the action histories and co-sponsors of its bills that never left committee, unless someone follows or discusses them or a committee reported them; and member-by-member positions one Congress later (bills and vote totals stay) |

@@ -59,8 +59,9 @@ describe('Open States helpers', () => {
   });
 
   // Session records as Open States lists them (read from state_sessions, December 2026).
-  it('does not hold a state on an old session', () => {
+  it('counts a session from its start date, and not the ones listed ahead', () => {
     const today = new Date('2026-12-17');
+    const february = new Date('2027-02-01');
     const tx = [
       {
         identifier: '87',
@@ -91,7 +92,9 @@ describe('Open States helpers', () => {
         end_date: '2027-05-31',
       },
     ];
-    expect(currentSession(tx, today)?.identifier).toBe('90R');
+    // Not an earlier one, and not a special session that has ended.
+    expect(currentSession(tx, today)?.identifier).toBe('89R');
+    expect(currentSession(tx, new Date('2027-01-12'))?.identifier).toBe('90R');
     expect(currentSession(tx, new Date('2025-03-01'))?.identifier).toBe('89R');
     const mo = [
       {
@@ -116,7 +119,8 @@ describe('Open States helpers', () => {
         end_date: '2027-05-14',
       },
     ];
-    expect(currentSession(mo, today)?.identifier).toBe('2027');
+    expect(currentSession(mo, today)?.identifier).toBe('2026');
+    expect(currentSession(mo, february)?.identifier).toBe('2027');
     const tn = [
       {
         identifier: '106',
@@ -140,7 +144,10 @@ describe('Open States helpers', () => {
         end_date: '2027-04-25',
       },
     ];
-    expect(currentSession(tn, today)?.identifier).toBe('115');
+    expect(currentSession(tn, today)?.identifier).toBe('114');
+    expect(currentSession(tn, february)?.identifier).toBe('115');
+    // A list with nothing but the next session has only that to offer.
+    expect(currentSession(tn.slice(2), today)?.identifier).toBe('115');
     // An open-ended session that is the latest to start is still current.
     expect(
       currentSession(

@@ -142,6 +142,10 @@ export function stateJurisdiction(state: string): string {
  * 2018 session never got an end date, and an undated session (Alaska's 27th,
  * Tennessee's 106th) is never current, so neither can hold a state on a years-old
  * session.
+ *
+ * A session counts from its start date. States list the next one months ahead (and some
+ * take prefiled bills for it), but until it starts the last one to have started is the
+ * current one, even after it has ended.
  */
 export function currentSession(sessions: OSSession[], today = new Date()): OSSession | undefined {
   const iso = today.toISOString().slice(0, 10);
@@ -159,7 +163,10 @@ export function currentSession(sessions: OSSession[], today = new Date()): OSSes
     (s) => s.start_date && s.start_date <= iso && (s.end_date ? s.end_date >= iso : s.start_date === latestStart),
   );
   if (active.length > 0) return active.sort(byStart).at(-1);
-  return [...pool].sort(byStart).at(-1);
+  // Between sessions: the last one to have started. Nothing has started only for a state
+  // whose list holds future or undated sessions alone.
+  const started = pool.filter((s) => s.start_date && s.start_date <= iso);
+  return [...(started.length > 0 ? started : pool)].sort(byStart).at(-1);
 }
 
 /** The fields the state syncs read (shape.ts). */

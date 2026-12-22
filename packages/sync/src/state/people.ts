@@ -6,9 +6,11 @@
  * the files (scripts/load-state-people.ts) and hands them here. It uses none of the
  * Open States API allowance, which the state bill sync needs.
  *
- * The API sync stays the source for who a legislator is (name, party, seat); this
- * load adds offices and links, fills a missing email or photo, adds legislators the
- * API sync hasn't reached yet, and replaces each state's committees.
+ * The hourly API sync reads bills only, so this load is what keeps legislators right:
+ * their name, party, chamber and district (a House member who moves to the Senate, a
+ * renumbered district), who serves now, offices and links; it fills a missing email or
+ * photo and replaces each state's committees. A role counts from its start date, so
+ * members-elect join, and their predecessors leave, on the day the term begins.
  */
 import { safeUrl } from '@civic/congress-client';
 import type { Sql } from '../db.ts';
@@ -38,7 +40,21 @@ export interface PeopleCommittee {
 }
 
 const CHAMBERS = new Set(['upper', 'lower', 'legislature']);
-const current = (r: { end_date?: string }, today: string) => !r.end_date || r.end_date >= today;
+interface Dated {
+  start_date?: string;
+  end_date?: string;
+}
+/** Under way on `today`. Dates may be partial ("2027"), which compare as their first day. */
+const current = (r: Dated, today: string) =>
+  (!r.start_date || r.start_date <= today) && (!r.end_date || r.end_date >= today);
+
+/** The current one of several terms or party memberships: the latest to have started (terms overlap on their last day). */
+function latest<T extends Dated>(list: T[] | undefined, today: string): T | undefined {
+  return (list ?? [])
+    .filter((x) => current(x, today))
+    .sort((a, b) => (a.start_date ?? '').localeCompare(b.start_date ?? ''))
+    .at(-1);
+}
 
 /** Links once each: the repository lists some pages under several spellings. */
 function uniqueUrls(urls: string[]): string[] {
@@ -63,9 +79,12 @@ function uniqueUrls(urls: string[]): string[] {
 
 export function peopleLegislatorRow(p: PeoplePerson, state: string, today: string): Record<string, unknown> | null {
   if (!p.id?.startsWith('ocd-person/') || !p.name) return null;
-  const role = (p.roles ?? []).find((r) => CHAMBERS.has(r.type) && current(r, today));
+  const role = latest(
+    p.roles?.filter((r) => CHAMBERS.has(r.type)),
+    today,
+  );
   if (!role) return null;
-  const party = (p.party ?? []).find((x) => current(x, today)) ?? p.party?.[0];
+  const party = latest(p.party, today) ?? p.party?.[0];
   return {
     id: p.id,
     name: p.name,
@@ -130,12 +149,13 @@ export const EXECUTIVE_ROLES: [string, string][] = [
 /** A statewide official (data/{state}/executive), or null if none of their roles is current. */
 export function peopleExecutiveRow(p: PeoplePerson, state: string, today: string): Record<string, unknown> | null {
   if (!p.id?.startsWith('ocd-person/') || !p.name) return null;
-  const role = (p.roles ?? []).find(
-    (r) => !CHAMBERS.has(r.type) && r.type !== 'mayor' && (!r.end_date || r.end_date >= today),
+  const role = latest(
+    p.roles?.filter((r) => !CHAMBERS.has(r.type) && r.type !== 'mayor'),
+    today,
   );
   if (!role) return null;
   const known = EXECUTIVE_ROLES.find(([type]) => type === role.type)?.[1];
-  const party = (p.party ?? []).find((x) => current(x, today)) ?? p.party?.[0];
+  const party = latest(p.party, today) ?? p.party?.[0];
   return {
     id: p.id,
     state,
@@ -167,9 +187,10 @@ export interface PeopleLoadResult {
 }
 
 /**
- * Write one state's people and committees in a single transaction. Legislators the
- * API sync already holds get offices and links (and an email or photo if theirs is
- * missing); others are added as current. The state's committees are replaced.
+ * Write one state's people and committees in a single transaction. Legislators already
+ * held get the file's name, seat, party, offices and links (and an email or photo if
+ * theirs is missing), but a party or district the file leaves out never blanks a stored
+ * one; others are added as current. The state's committees are replaced.
  */
 export async function writeStatePeople(
   sql: Sql,
@@ -199,6 +220,20 @@ export async function writeStatePeople(
                 ${r.email as string | null}, ${tx.json(r.offices as never)}, ${tx.json(r.links as never)},
                 true, now())
         on conflict (id) do update set
+          name = excluded.name,
+          state = excluded.state,
+          -- "Senator" from an address lookup is wrong once they change chamber: the site
+          -- works the title out from the chamber when there is none.
+          title = case when public.state_legislators.chamber is distinct from excluded.chamber
+            or public.state_legislators.state <> excluded.state
+            then null else public.state_legislators.title end,
+          -- Missing from the file: keep what is stored, except a district of another chamber.
+          district = coalesce(excluded.district,
+            case when public.state_legislators.chamber = excluded.chamber
+              and public.state_legislators.state = excluded.state then public.state_legislators.district end),
+          chamber = excluded.chamber,
+          party = coalesce(excluded.party, public.state_legislators.party),
+          current = true,
           offices = excluded.offices,
           links = excluded.links,
           email = coalesce(public.state_legislators.email, excluded.email),

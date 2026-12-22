@@ -14,10 +14,16 @@ import {
   type OpenStatesClient,
 } from '@civic/congress-client';
 import { upsertIfChanged, type Sql } from '../db.ts';
-import { stateLegislatorRow } from './sync-state.ts';
+import { OPENSTATES_API, stateLegislatorRow } from './sync-state.ts';
 
 export const GEO_API = 'openstates-geo';
-export const GEO_HOURLY_CAP = 120;
+export const GEO_HOURLY_CAP = 30;
+/**
+ * Address lookups' part of the daily Open States budget (450 requests, UTC day); the
+ * bill sync has the rest (openStatesSyncBudget). Lookups past it match districts against
+ * our own legislators instead, so a busy day neither breaks lookups nor stops the sync.
+ */
+export const GEO_DAILY_SHARE = 75;
 
 export interface FederalRep {
   bioguide_id: string;
@@ -69,6 +75,19 @@ export interface RepsResult {
   stateSource: 'openstates' | 'database' | 'none';
 }
 
+/**
+ * The bill sync's Open States budget for today: the daily total less the lookups' share,
+ * minus what the sync has used (lookups are charged under GEO_API as well, so they are
+ * taken back out).
+ */
+export async function openStatesSyncBudget(sql: Sql, dailyTotal: number, runCap: number): Promise<RequestBudget> {
+  const [row] = await sql<{ used: number }[]>`
+    select public.api_usage_since(${OPENSTATES_API}, date_trunc('day', now()))
+         - public.api_usage_since(${GEO_API}, date_trunc('day', now())) as used`;
+  const left = dailyTotal - GEO_DAILY_SHARE - Number(row?.used ?? 0);
+  return new RequestBudget(Math.max(0, Math.min(runCap, left)), OPENSTATES_API);
+}
+
 const FEDERAL_COLUMNS = 'bioguide_id, name, party, state, district, chamber, photo_url, website, phone';
 
 export async function federalReps(sql: Sql, state: string, district: number | null): Promise<FederalRep[]> {
@@ -111,8 +130,10 @@ async function stateRepsFromOpenStates(
     select payload from public.geo_cache where key = ${key} and expires_at > now()`;
   if (hit) return hit.payload;
 
-  const [usage] = await sql<{ used: number }[]>`select public.api_usage_this_hour(${GEO_API}) as used`;
-  if ((usage?.used ?? 0) >= GEO_HOURLY_CAP) return null;
+  const [usage] = await sql<{ hour: number; day: number }[]>`
+    select public.api_usage_this_hour(${GEO_API}) as hour,
+           public.api_usage_since(${GEO_API}, date_trunc('day', now())) as day`;
+  if ((usage?.hour ?? 0) >= GEO_HOURLY_CAP || (usage?.day ?? 0) >= GEO_DAILY_SHARE) return null;
 
   try {
     const result = await client.peopleGeo(geo.lat, geo.lng);
@@ -123,7 +144,11 @@ async function stateRepsFromOpenStates(
       .map(stateLegislatorRow)
       .filter((r): r is Record<string, unknown> => r !== null);
     await sql.begin(async (tx) => {
-      for (const row of rows) await upsertIfChanged(tx, 'public.state_legislators', ['id'], row);
+      // What the lookup leaves out (a party, a photo) never blanks what the weekly load stored.
+      for (const row of rows) {
+        const given = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
+        await upsertIfChanged(tx, 'public.state_legislators', ['id'], given);
+      }
       await tx`
         insert into public.geo_cache (key, payload, expires_at)
         values (${key}, ${tx.json(rows as never)}, now() + interval '30 days')
@@ -143,7 +168,7 @@ async function stateRepsFromOpenStates(
   } finally {
     if (client.budget.used > 0) {
       await sql`select public.record_api_usage(${GEO_API}, ${client.budget.used})`;
-      await sql`select public.record_api_usage('openstates', ${client.budget.used})`;
+      await sql`select public.record_api_usage(${OPENSTATES_API}, ${client.budget.used})`;
     }
   }
 }

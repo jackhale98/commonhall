@@ -51,7 +51,7 @@ import {
   syncCambridge,
   syncCambridgeData,
   type CambridgeCursor,
-  dailyBudget,
+  openStatesSyncBudget,
   runJob,
   syncBoston,
   syncCapitalPlan,
@@ -126,7 +126,7 @@ async function main() {
     } else if (job === 'state') {
       const key = process.env.OPENSTATES_API_KEY;
       if (!key) throw new Error('Set OPENSTATES_API_KEY');
-      const budget = await dailyBudget(sql, OPENSTATES_API, Number(process.env.OPENSTATES_DAILY_BUDGET ?? 450), 10_000);
+      const budget = await openStatesSyncBudget(sql, Number(process.env.OPENSTATES_DAILY_BUDGET ?? 450), 10_000);
       const client = new OpenStatesClient({ apiKey: key, budget, minIntervalMs: 1100 });
       const result = await runJob<StateCursor>({
         sql,

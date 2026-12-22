@@ -24,7 +24,6 @@ import { safeUrl } from '@civic/congress-client';
 import {
   BudgetExhaustedError,
   HttpError,
-  RequestBudget,
   currentSession,
   jurisdictionToState,
   stateJurisdiction,
@@ -36,6 +35,7 @@ import { upsertIfChanged, type AnySql, type Sql } from '../db.ts';
 import { toDate } from '../text.ts';
 import { hash, writeFeedEvents, type FeedEventRow } from '../federal/events.ts';
 import type { JobRun } from '../job.ts';
+import { keptTargets } from '../kept.ts';
 import type { IngestItem, StateDataClient } from './state-data.ts';
 
 export const STATE_JOB = 'state';
@@ -151,13 +151,6 @@ export interface SyncStateOptions {
    * before the cursor moves, so the next run writes the page again.
    */
   stateData?: StateDataClient;
-}
-
-/** Budget for today: min(per-run cap, daily cap minus what was used today). */
-export async function dailyBudget(sql: Sql, api: string, dailyCap: number, runCap: number): Promise<RequestBudget> {
-  const [row] = await sql<{ used: number }[]>`
-    select public.api_usage_since(${api}, date_trunc('day', now())) as used`;
-  return new RequestBudget(Math.max(0, Math.min(runCap, dailyCap - (row?.used ?? 0))), api);
 }
 
 export function stateBillRow(bill: OSBill): Record<string, unknown> | null {
@@ -514,16 +507,6 @@ export function billRound(first: string[], others: string[]): string[] {
   return Array.from({ length: n }, (_, i) => [first[i % first.length]!, others[i % others.length]!]).flat();
 }
 
-/** Bills people follow, discuss or asked to discuss: never dropped with an old session (rule 5). */
-async function keptStateBills(sql: Sql): Promise<string[]> {
-  const rows = await sql<{ id: string }[]>`
-    select target_id as id from public.follows where target_type = 'state_bill'
-    union select target_id from public.discussions where target_type = 'state_bill'
-    union select target_id from public.discussion_requests where target_type = 'state_bill'
-    union select target_id from public.discussion_requests_anon where target_type = 'state_bill'`;
-  return rows.map((r) => r.id);
-}
-
 async function refreshSessions(
   sql: Sql,
   client: OpenStatesClient,
@@ -548,24 +531,23 @@ async function refreshSessions(
           name = excluded.name, classification = excluded.classification,
           start_date = excluded.start_date, end_date = excluded.end_date`;
     }
-    const session = currentSession(all, now);
+    let session = currentSession(all, now);
     if (!session) continue;
+    // Never step back to an earlier session than the one held: its bills are gone, and
+    // going back would drop the newer ones and load it all again. (Until December 2026
+    // a state moved to its next session as soon as Open States listed it.)
+    const held = all.find((x) => x.identifier === sessions[state]);
+    if (held?.start_date && held.start_date > (session.start_date ?? '')) session = held;
     if (sessions[state] && sessions[state] !== session.identifier) {
       // A new session: start over for this state and drop the old session's bills, except
       // those people follow, discuss or asked to discuss (CLAUDE.md rule 5): they keep
       // their pages and the follows and discussions keep their target.
+      const kept = await keptTargets(sql, 'state_bill');
       const removed = await sql`
-        delete from public.state_bills b
-         where b.state = ${state} and b.session <> ${session.identifier}
-           and not exists (select 1 from public.follows f where f.target_type = 'state_bill' and f.target_id = b.id)
-           and not exists (select 1 from public.discussions d where d.target_type = 'state_bill' and d.target_id = b.id)
-           and not exists (
-             select 1 from public.discussion_requests r where r.target_type = 'state_bill' and r.target_id = b.id)
-           and not exists (
-             select 1 from public.discussion_requests_anon a where a.target_type = 'state_bill' and a.target_id = b.id)
-        returning 1`;
+        delete from public.state_bills
+         where state = ${state} and session <> ${session.identifier} and id <> all(${[...kept]}::text[]) returning 1`;
       written += removed.length;
-      if (stateData) await stateData.dropOldSessions(state, session.identifier, await keptStateBills(sql));
+      if (stateData) await stateData.dropOldSessions(state, session.identifier, [...kept]);
       bills[state] = { session: session.identifier };
     }
     sessions[state] = session.identifier;

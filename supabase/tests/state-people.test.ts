@@ -46,6 +46,48 @@ describe('openstates/people load', () => {
     expect(left[0]!.n).toBe(0);
   });
 
+  it('moves a legislator to the seat, party and name the file gives, without blanking any', async () => {
+    // As stored before she moved from the House to the Senate, and marked as gone.
+    await sql`
+      insert into public.state_legislators (id, name, party, state, chamber, district, title, current)
+      values (${liz.id}, 'Elizabeth Miranda', 'Independent', 'MA', 'lower', '5th Suffolk', 'Representative', false)`;
+    const read = () => sql`
+      select name, party, chamber, district, title, current from public.state_legislators where id = ${liz.id}`;
+    await writeStatePeople(sql, 'MA', [liz], [], [], '2026-10-10');
+    const now = {
+      name: 'Liz Miranda',
+      party: 'Democratic',
+      chamber: 'upper',
+      district: 'Second Suffolk',
+      title: null,
+      current: true,
+    };
+    expect(await read()).toEqual([now]);
+    // A file that lost its party and district leaves the stored ones.
+    const bare = { ...liz, party: [], roles: [{ ...liz.roles![0]!, district: undefined }] } as PeoplePerson;
+    await writeStatePeople(sql, 'MA', [bare], [], [], '2026-10-10');
+    expect(await read()).toEqual([now]);
+  });
+
+  it('counts a term from its first day, not when the file lists it', async () => {
+    const elected = {
+      ...liz,
+      roles: [
+        { ...liz.roles![0]!, start_date: '2027-01-06', type: 'lower', district: '5th Suffolk' },
+        { ...liz.roles![0]!, end_date: '2027-01-06' },
+      ],
+    } as PeoplePerson;
+    const chamber = async (day: string) => {
+      await writeStatePeople(sql, 'MA', [elected], [], [], day);
+      return (await sql`select chamber from public.state_legislators where id = ${liz.id}`)[0]!.chamber;
+    };
+    expect(await chamber('2026-12-20')).toBe('upper');
+    expect(await chamber('2027-01-06')).toBe('lower');
+    // A newcomer isn't listed before the term starts.
+    const newcomer = { ...liz, id: 'ocd-person/new', roles: [elected.roles![0]!] } as PeoplePerson;
+    expect((await writeStatePeople(sql, 'MA', [newcomer], [], [], '2026-12-20')).legislatorsAdded).toBe(0);
+  });
+
   it('is public to read', async () => {
     await writeStatePeople(sql, 'MA', [liz], [committee], [], '2026-10-10');
     const rows = await asAnon(
