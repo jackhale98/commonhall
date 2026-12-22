@@ -135,6 +135,8 @@ function followSet(): Promise<Set<string>> {
     if (error) throw error;
     return new Set((data ?? []).map((f) => key(f.target_type, f.target_id)));
   })();
+  // A failed load isn't kept, so trying again asks again.
+  followCache.catch(() => (followCache = undefined));
   return followCache;
 }
 

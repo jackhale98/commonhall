@@ -67,6 +67,14 @@ export function federalReps(d: Pick<SavedDistricts, 'state' | 'congressional_dis
   });
 }
 
+/**
+ * The councilors for a saved district: its own, then the at-large ones. District 0 is
+ * the whole city (elected at large, or no district map yet: Bristol), so everyone; the
+ * same rule as localReps in packages/sync, which answers the address lookup.
+ */
+export const councilFilter = (district: number): string | undefined =>
+  district === 0 ? undefined : `(district.eq.${district},seat.eq.At-Large)`;
+
 export async function repsFromProfile(p: Profile): Promise<Result | null> {
   if (!p.state) return null;
   const [federal, upper, lower, local] = await Promise.all([
@@ -94,7 +102,7 @@ export async function repsFromProfile(p: Profile): Promise<Result | null> {
           select: 'id,name,seat,district,photo_url',
           city: `eq.${p.city}`,
           current: 'eq.true',
-          or: `(district.eq.${p.council_district},seat.eq.At-Large)`,
+          or: councilFilter(p.council_district),
           order: 'district.asc.nullslast,name.asc',
         })
       : Promise.resolve([]),

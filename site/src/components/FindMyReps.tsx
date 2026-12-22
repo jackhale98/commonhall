@@ -191,23 +191,33 @@ export default function FindMyReps({ saved = false, intro }: Props) {
     if (origin === 'device') {
       forgetArea();
     } else {
-      const client = await getClient();
-      const { data } = await client.auth.getSession();
-      if (!data.session) return;
-      // Clear the address but keep the row: its random Pol.is id keeps discussion votes together.
-      await client
-        .from('profiles')
-        .update({
-          address_label: null,
-          state: null,
-          congressional_district: null,
-          state_upper_district: null,
-          state_lower_district: null,
-          city: null,
-          council_district: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('user_id', data.session.user.id);
+      try {
+        const client = await getClient();
+        const { data } = await client.auth.getSession();
+        if (!data.session) {
+          setStatus('You’ve been signed out, so your saved address is still there. Sign in again to remove it.');
+          return;
+        }
+        // Clear the address but keep the row: its random Pol.is id keeps discussion votes together.
+        const { error } = await client
+          .from('profiles')
+          .update({
+            address_label: null,
+            state: null,
+            congressional_district: null,
+            state_upper_district: null,
+            state_lower_district: null,
+            city: null,
+            council_district: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', data.session.user.id);
+        // supabase-js returns database errors rather than throwing them.
+        if (error) throw error;
+      } catch {
+        setStatus('Your saved address could not be removed, and is still saved. Please try again.');
+        return;
+      }
     }
     setStatus(origin === 'device' ? 'Forgotten on this device.' : 'Your saved address was removed.');
     setOrigin(null);

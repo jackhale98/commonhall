@@ -25,6 +25,14 @@ type State = 'unknown' | 'signed-out' | 'following' | 'not-following' | 'busy' |
  */
 export default function FollowButton({ targetType, targetId, label }: Props) {
   const [state, setState] = useState<State>('unknown');
+  // What the database last said, kept through an error so "Try again" repeats the same
+  // action (a failed unfollow used to be retried as a follow). Null: the check itself failed.
+  const [known, setKnown] = useState<boolean | null>(null);
+
+  const settle = (following: boolean) => {
+    setKnown(following);
+    setState(following ? 'following' : 'not-following');
+  };
 
   useEffect(() => {
     if (!hasStoredSession()) {
@@ -35,7 +43,7 @@ export default function FollowButton({ targetType, targetId, label }: Props) {
       try {
         const session = await getSession();
         if (!session) return setState('signed-out');
-        setState((await isFollowing(targetType, targetId)) ? 'following' : 'not-following');
+        settle(await isFollowing(targetType, targetId));
       } catch {
         setState('error');
       }
@@ -49,12 +57,16 @@ export default function FollowButton({ targetType, targetId, label }: Props) {
       window.location.href = accountUrl(here);
       return;
     }
-    const wasFollowing = state === 'following';
     setState('busy');
     try {
-      if (wasFollowing) await unfollow(targetType, targetId);
+      if (known === null) {
+        // We never learned whether they follow it: check first, and let them decide.
+        settle(await isFollowing(targetType, targetId));
+        return;
+      }
+      if (known) await unfollow(targetType, targetId);
       else await follow(targetType, targetId);
-      setState(wasFollowing ? 'not-following' : 'following');
+      settle(!known);
     } catch {
       setState('error');
     }
@@ -63,12 +75,14 @@ export default function FollowButton({ targetType, targetId, label }: Props) {
   // No accounts without a Supabase project (e.g. the demo build).
   if (!hasSupabase) return null;
   const following = state === 'following';
+  // While saving or after an error, the name still says what a press will do.
+  const action = known ? `Unfollow ${label}` : `Follow ${label}`;
   return (
     <button
       type="button"
       class={following ? 'follow-button following' : 'follow-button primary'}
       aria-pressed={state === 'following' || state === 'not-following' ? following : undefined}
-      aria-label={following ? `Unfollow ${label}` : `Follow ${label}`}
+      aria-label={state === 'error' ? `Try again: ${known === null ? `check ${label}` : action}` : action}
       disabled={state === 'busy'}
       onClick={onClick}
     >
