@@ -3,7 +3,7 @@
  * markups (Congress.gov), and a batch of older bills' committee referrals, short titles
  * and constitutional authority statements.
  */
-import { CongressClient, LegislatorsClient, congressForDate } from '@civic/congress-client';
+import { CongressClient, LegislatorsClient, congressesToSync } from '@civic/congress-client';
 import { COMMITTEES_JOB, hourlyBudget, runJob, syncCommittees, type CommitteesCursor } from '@civic/sync';
 import { env, envNumber, serveJob, timeLimitMs } from '../_shared/runtime.ts';
 
@@ -19,7 +19,7 @@ serveJob('sync-committees', async ({ sql, log }) => {
       syncCommittees(ctx, {
         legislators: new LegislatorsClient(),
         client: new CongressClient({ apiKey: env('CONGRESS_API_KEY'), budget }),
-        congress: congressForDate(new Date()),
+        congresses: congressesToSync(new Date()),
       }),
   });
 });

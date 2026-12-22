@@ -71,4 +71,13 @@ describe('search_bills', () => {
     expect(await search('   ')).toEqual([]);
     expect(await search('"clergy" & | !')).toContain('119-hr-90227');
   });
+
+  it('reads only the start of an over-long query', async () => {
+    const words = Array.from({ length: 300 }, (_, i) => `word${i}`).join(' ');
+    const started = Date.now();
+    await sql`select id from public.search_bills(${words}, 50)`;
+    await sql`select id from public.search_local_matters('boston', ${words}, 50)`;
+    await sql`select id from public.search_bills('hr 99999999999', 50)`;
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
 });

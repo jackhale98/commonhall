@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import worker, { type Env } from '../src/index.ts';
+import worker, { cacheKey, type Env } from '../src/index.ts';
 import { dropOldSessions, ingestBills, isNotable, type BillBatchItem, type StateBillIn } from '../src/ingest.ts';
 import { billDetail, billsByIds, coverage, legislator, listBills, notableBills, votePositions } from '../src/read.ts';
 import { testDb } from './sqlite.ts';
@@ -351,5 +351,14 @@ describe('fetch', () => {
       200, 200, 429,
     ]);
     expect((await get('2.2.2.2')).status).toBe(200);
+  });
+});
+
+describe('cache key', () => {
+  it('ignores parameters a read does not use, and their order', () => {
+    const key = (q: string) => cacheKey(new URL(`https://data.example${q}`));
+    expect(key('/v1/state-bills?q=water&state=MA&x=1')).toBe(key('/v1/state-bills?state=MA&q=water'));
+    expect(key('/v1/coverage?bust=2')).toBe('https://data.example/v1/coverage');
+    expect(key('/v1/state-bills?state=MA')).not.toBe(key('/v1/state-bills?state=CT'));
   });
 });

@@ -302,7 +302,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 
 | Scheduled job | Runs | What it does |
 | --- | --- | --- |
-| `sync-federal` | every 10 minutes | New roll-call votes and changed bills; writes feed events; once a day, Congress.gov's count of the Congress's bills (to tell when ours are still loading) |
+| `sync-federal` | every 10 minutes | New roll-call votes and changed bills (for the first two months of a new Congress, the one that just ended too); writes feed events; once a day, Congress.gov's count of the Congress's bills (to tell when ours are still loading) |
 | `sync-members` | daily | Members of Congress |
 | `sync-committees` | hourly | Congressional committee rosters (daily), hearings and markups, and older bills' committee referrals and constitutional authority statements |
 | `sync-finance` | hourly | Campaign finance summaries from OpenFEC for members whose figures are over a week old |
@@ -335,7 +335,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | Load state people and committees (GitHub Action) | weekly | Legislators' offices, phones and links; every state's committees and members |
 | Nightly rebuild | daily | Rebuilds the website so new notable items get their own page |
 | `refresh-member-stats` | every 30 minutes | Database job: recomputes members' vote statistics |
-| `trim-past-congresses` | monthly | Database job: deletes past Congresses' action histories, co-sponsors and member-by-member positions (bills and vote totals stay) |
+| `trim-past-congresses` | monthly | Database job: from two months after a Congress ends, deletes the action histories and co-sponsors of its bills that never left committee, unless someone follows or discusses them or a committee reported them; and member-by-member positions one Congress later (bills and vote totals stay) |
 | `check-database-size` | weekly | Database job: records the database size; the health check flags it above 400 MB and names the five largest tables |
 | `purge-api-usage`, `purge-archive-cache`, `purge-cron-history`, `purge-discussion-requests-anon`, `purge-feed-events`, `purge-geo-cache`, `purge-rate-limits` | daily | Database jobs: delete old request counts, expired caches, cron history, anonymous discussion requests, feed events and rate-limit rows |
 | Sync health (GitHub Action) | every 6 hours | Fails (and GitHub emails the owner) when a job failed or is overdue; a source gone quiet is a warning; pings `HEARTBEAT_URL` if set; the same list is public at `/status/` |

@@ -142,7 +142,7 @@ export function financeRow(input: {
   };
 }
 
-/** Fetch and build one member's row (six requests). Returns null if the FEC has nothing for the candidate. */
+/** Fetch and build one member's row (six requests, eight at the start of a period). Returns null if the FEC has nothing for the candidate. */
 export async function fetchFinance(
   client: FecClient,
   member: { bioguide_id: string; state: string | null; fec_candidate_id: string; next_election: number },
@@ -150,15 +150,29 @@ export async function fetchFinance(
 ): Promise<FinanceRow | null> {
   const id = member.fec_candidate_id;
   const year = member.next_election;
-  const period = fecTwoYearPeriod(now);
+  let period = fecTwoYearPeriod(now);
   const [totals, committee] = await Promise.all([client.candidateTotals(id, year), client.principalCommittee(id)]);
   if (!totals && !committee) return null;
-  const [sizes, states, employers, committees] = await Promise.all([
+  const donors = (p: number) =>
+    Promise.all([
+      committee ? client.byEmployer(committee.committee_id, p) : Promise.resolve([]),
+      committee ? client.pacContributions(committee.committee_id, p) : Promise.resolve([]),
+    ]);
+  const [sizes, states, latest] = await Promise.all([
     client.bySize(id, year),
     client.byState(id, year),
-    committee ? client.byEmployer(committee.committee_id, period) : Promise.resolve([]),
-    committee ? client.pacContributions(committee.committee_id, period) : Promise.resolve([]),
+    donors(period),
   ]);
+  let [employers, committees] = latest;
+  // A two-year period has no itemized donors until its first reports, months in: until then
+  // the period that just ended is the latest there is.
+  if (committee && employers.length === 0 && committees.length === 0) {
+    const [e, c] = await donors(period - 2);
+    if (e.length > 0 || c.length > 0) {
+      [employers, committees] = [e, c];
+      period -= 2;
+    }
+  }
   return financeRow({
     memberId: member.bioguide_id,
     state: member.state,
@@ -217,6 +231,19 @@ export async function writeFinance(sql: Sql, row: FinanceRow): Promise<void> {
 }
 
 /**
+ * True when a new row has no money in it but the stored one does. In January the FEC
+ * opens a new election cycle with nothing filed; the last cycle's figures stay (labeled
+ * with their own election year and dates) until the first report of the new one.
+ */
+async function keepStored(sql: Sql, memberId: string, row: FinanceRow | null): Promise<boolean> {
+  if (row && (row.receipts ?? 0) !== 0) return false;
+  const kept = await sql`
+    update public.member_finance set fetched_at = now()
+     where member_id = ${memberId} and coalesce(receipts, 0) <> 0 returning 1`;
+  return kept.length > 0;
+}
+
+/**
  * Fill members' FEC candidate ids and next election years from congress-legislators
  * (a static file, outside every request budget), so finance does not wait for the
  * daily members sync. Returns the number of members updated.
@@ -263,9 +290,13 @@ export async function syncFinance(
   let refreshed = 0;
   let last: string | undefined;
   for (const member of due) {
-    if (run.outOfTime() || client.budget.remaining < 6) break;
+    if (run.outOfTime() || client.budget.remaining < 8) break;
     try {
       const row = await fetchFinance(client, member, now());
+      if (await keepStored(run.sql, member.bioguide_id, row)) {
+        last = member.bioguide_id;
+        continue;
+      }
       if (row) await writeFinance(run.sql, row);
       else {
         // Nothing on file: record an empty row so the member is not retried every hour.

@@ -65,6 +65,27 @@ function json(body: unknown, status = 200, maxAge = 0): Response {
   });
 }
 
+/** The parameters each read uses. */
+const PARAMS: Record<string, string[]> = {
+  '/v1/state-bills': ['ids', 'state', 'identifiers', 'q', 'limit', 'offset'],
+  '/v1/state-bill': ['id'],
+  '/v1/state-vote': ['id'],
+  '/v1/state-legislator': ['id'],
+};
+
+/**
+ * The address a response is cached under: known parameters only, in a fixed order, so
+ * made-up ones ("?x=1", "?x=2") can't turn every request into a database read.
+ */
+export function cacheKey(url: URL): string {
+  const key = new URL(url.pathname, url.origin);
+  for (const name of PARAMS[url.pathname] ?? []) {
+    const value = url.searchParams.get(name);
+    if (value !== null) key.searchParams.set(name, value);
+  }
+  return key.toString();
+}
+
 const bad = (message: string) => json({ error: message }, 400);
 
 function intParam(url: URL, name: string, fallback: number, max: number): number {
@@ -197,7 +218,7 @@ export default {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
       const cache = (globalThis as unknown as { caches?: { default?: EdgeCache } }).caches?.default;
-      const key = new Request(url.toString(), { method: 'GET' });
+      const key = new Request(cacheKey(url), { method: 'GET' });
       const hit = await cache?.match(key);
       if (hit) return hit;
 

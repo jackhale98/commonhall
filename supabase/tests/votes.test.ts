@@ -2,7 +2,17 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SenateClient } from '@civic/congress-client';
-import { sessionsToSync, syncVotes, type Sql, type VotesCursor } from '@civic/sync';
+import {
+  getCursor,
+  runJob,
+  sessionsToSync,
+  syncVotePeriods,
+  syncVotes,
+  votePeriods,
+  VOTES_JOB,
+  type Sql,
+  type VotesCursor,
+} from '@civic/sync';
 import { asUser, createUser } from './auth.ts';
 import { connect, reloadSeed } from './db.ts';
 import { FakeCongress, fixtureJson } from './fake-congress.ts';
@@ -168,5 +178,89 @@ describe('sessionsToSync', () => {
     expect(sessionsToSync(new Date('2026-10-08T00:00:00Z'))).toEqual([2]);
     expect(sessionsToSync(new Date('2026-01-10T00:00:00Z'))).toEqual([1, 2]);
     expect(sessionsToSync(new Date('2025-06-01T00:00:00Z'))).toEqual([1]);
+  });
+});
+
+describe('the start of a Congress and Senate outages', () => {
+  beforeEach(async () => {
+    await sql`delete from public.sync_state where job = ${VOTES_JOB}`;
+    await sql`delete from public.sync_lock`;
+  });
+
+  const job = (api: FakeCongress, senate: SenateClient, now: Date, periods = votePeriods(now)) =>
+    runJob<VotesCursor>({
+      sql,
+      job: VOTES_JOB,
+      timeLimitMs: 60_000,
+      log: quiet,
+      run: (ctx) => syncVotePeriods(ctx, { periods, client: api.client(), senate, now: () => now }),
+    });
+
+  it('checks the last session of the old Congress for two weeks', () => {
+    expect(votePeriods(new Date('2027-01-05T00:00:00Z'))).toEqual([
+      { congress: 120, sessions: [1] },
+      { congress: 119, sessions: [2] },
+    ]);
+    expect(votePeriods(new Date('2027-02-01T00:00:00Z'))).toEqual([{ congress: 120, sessions: [1] }]);
+    expect(votePeriods(new Date('2026-12-22T00:00:00Z'))).toEqual([{ congress: 119, sessions: [2] }]);
+  });
+
+  it('ignores the old list senate.gov serves for a session that has none, and still reads the House', async () => {
+    const requests: string[] = [];
+    const old = `<?xml version="1.0"?><vote_summary><congress>119</congress><session>2</session><votes>
+      <vote><vote_number>00310</vote_number></vote></votes></vote_summary>`;
+    const senate = new SenateClient({
+      fetch: async (url) => {
+        requests.push(String(url));
+        return new Response(old);
+      },
+    });
+    const api = fakeHouse();
+    const result = await job(api, senate, new Date('2025-01-10T00:00:00Z'), [{ congress: 119, sessions: [1] }]);
+    expect(result.status).toBe('ok');
+    expect(requests.every((u) => u.includes('vote_menu'))).toBe(true);
+    expect(await sql`select id from public.votes`).toEqual([{ id: 'house-119-1-17' }]);
+  });
+
+  it('reports a Senate outage after the House has run', async () => {
+    const senate = new SenateClient({
+      fetch: async () => new Response('down', { status: 503 }),
+      sleep: async () => undefined,
+    });
+    const result = await job(fakeHouse(), senate, new Date('2025-06-01T00:00:00Z'), [{ congress: 119, sessions: [1] }]);
+    expect(result.status).toBe('error');
+    expect(await sql`select id from public.votes`).toEqual([{ id: 'house-119-1-17' }]);
+    // The same wrong list months into a session is an error too.
+    const wrong = new SenateClient({
+      fetch: async () => new Response('<vote_summary><congress>118</congress><session>2</session></vote_summary>'),
+    });
+    const later = await job(new FakeCongress(), wrong, new Date('2025-06-01T00:00:00Z'), [
+      { congress: 119, sessions: [1] },
+    ]);
+    expect(later.reason).toMatch(/is for 118-2/);
+  });
+
+  it('reads a vote again once its new senators are known', async () => {
+    const period = [{ congress: 119, sessions: [1] }];
+    const count = async () =>
+      (await sql`select 1 from public.vote_positions where vote_id = 'senate-119-1-1' and member_id = 'A000382'`)
+        .length;
+    const [saved] = await sql`select lis_id, last_name, name from public.members where bioguide_id = 'A000382'`;
+    await sql`update public.members set lis_id = null, last_name = 'Unknown', name = 'Unknown' where bioguide_id = 'A000382'`;
+    try {
+      const senate = fakeSenate([1]);
+      await job(new FakeCongress(), senate.client, new Date('2025-01-10T00:00:00Z'), period);
+      expect(await count()).toBe(0);
+      expect((await getCursor<VotesCursor>(sql, VOTES_JOB)).incomplete).toHaveProperty('senate-119-1-1');
+    } finally {
+      await sql`update public.members set lis_id = ${saved!.lis_id}, last_name = ${saved!.last_name}, name = ${saved!.name}
+                 where bioguide_id = 'A000382'`;
+    }
+    // Ten minutes later: not yet. The next day: read again.
+    const senate = fakeSenate([1]);
+    await job(new FakeCongress(), senate.client, new Date('2025-01-10T00:10:00Z'), period);
+    expect(await count()).toBe(0);
+    await job(new FakeCongress(), senate.client, new Date('2025-01-11T00:00:00Z'), period);
+    expect(await count()).toBe(1);
   });
 });

@@ -3,6 +3,7 @@ import {
   ON_DEMAND_API,
   OnDemandError,
   getOnDemand,
+  trimArchiveCache,
   validateRequest,
   type BillPayload,
   type MemberPayload,
@@ -116,5 +117,21 @@ describe('getOnDemand', () => {
       status: 429,
     });
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+describe('archive cache size', () => {
+  it('drops the oldest lookups beyond the cap', async () => {
+    for (let n = 1; n <= 4; n++) {
+      await sql`insert into public.archive_cache (key, payload, fetched_at, expires_at)
+                values (${`bill:118-hr-${n}`}, ${sql.json({ text: Array.from({ length: 800 }, () => Math.random()) })},
+                        now() - make_interval(hours => ${n}), now() + interval '1 day')`;
+    }
+    const [size] = await sql<
+      { one: number }[]
+    >`select max(pg_column_size(payload))::int as one from public.archive_cache`;
+    expect(await trimArchiveCache(sql as never, Math.floor(size!.one * 2.5))).toBe(2);
+    const left = await sql<{ key: string }[]>`select key from public.archive_cache order by key`;
+    expect(left.map((r) => r.key)).toEqual(['bill:118-hr-1', 'bill:118-hr-2']);
   });
 });

@@ -7,6 +7,7 @@ import {
   runJob,
   setCursor,
   syncBill,
+  syncBillsAcrossCongresses,
   syncBillsIncremental,
   type BillsCursor,
   type BackfillCursor,
@@ -372,5 +373,91 @@ describe('runBackfill', () => {
 
     const hourly = await getCursor<BillsCursor>(sql, BILLS_JOB);
     expect(hourly.since).toBe('2026-10-07T23:55:00Z');
+  });
+});
+
+describe('syncBillsAcrossCongresses', () => {
+  async function run(api: FakeCongress, congresses: number[], budget = Number.POSITIVE_INFINITY) {
+    const client = api.client(budget);
+    return runJob<BillsCursor>({
+      sql,
+      job: BILLS_JOB,
+      timeLimitMs: 60_000,
+      budgets: { congress: client.budget },
+      log: quiet,
+      run: (ctx) => syncBillsAcrossCongresses(ctx, { congresses, client }),
+    });
+  }
+  const ids = async () => (await sql<{ id: string }[]>`select id from public.bills order by id`).map((r) => r.id);
+
+  beforeEach(async () => {
+    await sql`insert into public.source_totals (source, expected) values ('bills:120', 0)
+              on conflict (source) do update set counted_at = now()`;
+  });
+
+  it('follows the old Congress through its overlap, so a bill signed in January becomes law', async () => {
+    const api = new FakeCongress();
+    const signed = api.addBill(syntheticBill(7, '2026-10-06T10:00:00Z'));
+    await setCursor(sql, BILLS_JOB, { since: '2026-10-06T00:00:00Z', congress: 119 });
+    expect((await run(api, [119])).status).toBe('ok');
+
+    // January 2027: a bill of the 120th, and the 119th bill is signed.
+    api.addBill(syntheticBill(1, '2027-01-04T10:00:00Z', { congress: 120 }));
+    signed.updateDate = '2027-01-05T10:00:00Z';
+    signed.actions.unshift({
+      actionCode: '36000',
+      actionDate: '2027-01-05',
+      sourceSystem: { code: 9, name: 'Library of Congress' },
+      text: 'Became Public Law No: 119-999.',
+      type: 'BecameLaw',
+    });
+    // The fake lists by updateDate up to now; stored times are what matter here.
+    await setCursor(sql, BILLS_JOB, {
+      congress: 119,
+      window: { from: '2026-12-30T00:00:00Z', to: '2027-02-01T00:00:00Z', done: [] },
+    });
+    const first = await run(api, [120, 119]);
+    expect(first.status).toBe('ok');
+    const [law] = await sql`select status from public.bills where id = '119-hr-7'`;
+    expect(law!.status).toBe('law');
+    expect(first.cursor).toMatchObject({ congress: 120, previous: { congress: 119 } });
+    expect(first.cursor!.previous!.window).toBeUndefined();
+
+    // The new Congress took over from the start of the unfinished window.
+    await setCursor(sql, BILLS_JOB, {
+      ...first.cursor,
+      window: { from: '2026-12-30T00:00:00Z', to: '2027-02-01T00:00:00Z', done: [] },
+    });
+    await run(api, [120, 119]);
+    expect(await ids()).toContain('120-hr-1');
+
+    // March: only the new one.
+    api.requests.length = 0;
+    const march = await run(api, [120]);
+    expect(march.cursor!.previous).toBeUndefined();
+    expect(api.requests.some((u) => u.pathname === '/v3/bill/119')).toBe(false);
+  });
+
+  it('gives the old Congress a quarter of the requests, and carries on if it fails', async () => {
+    const api = new FakeCongress();
+    for (let n = 1; n <= 30; n++) api.addBill(syntheticBill(n, '2026-10-06T10:00:00Z'));
+    for (let n = 1; n <= 30; n++) api.addBill(syntheticBill(n, '2026-10-06T10:00:00Z', { congress: 120 }));
+    await setCursor(sql, BILLS_JOB, { since: '2026-10-06T00:00:00Z', congress: 119 });
+    await run(api, [120, 119], 60);
+    const [share] = await sql<{ old: number; new: number }[]>`
+      select count(*) filter (where congress = 119)::int as old, count(*) filter (where congress = 120)::int as new
+        from public.bills`;
+    expect(share!.old).toBeGreaterThan(0);
+    expect(share!.new).toBeGreaterThan(share!.old);
+
+    const healthy = api.fetch;
+    api.fetch = async (input) =>
+      new URL(input).pathname.startsWith('/v3/bill/119') ? new Response('down', { status: 500 }) : healthy(input);
+    const result = await run(api, [120, 119]);
+    expect(result.status).toBe('error');
+    expect((await ids()).filter((id) => id.startsWith('120-'))).toHaveLength(30);
+    // Both places are kept for the next run.
+    const cursor = await getCursor<BillsCursor>(sql, BILLS_JOB);
+    expect(cursor).toMatchObject({ congress: 120, previous: { congress: 119 } });
   });
 });

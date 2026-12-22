@@ -97,3 +97,14 @@ export function congressForDate(date: Date): number {
   const effectiveYear = beforeJan3 ? year - 1 : year;
   return Math.floor((effectiveYear - 1789) / 2) + 1;
 }
+
+/**
+ * The Congresses the syncs follow on a date, current first. For the first two months of
+ * a new Congress the one that just ended is still followed: bills passed in its last days
+ * are signed, numbered as laws and corrected well into January and February.
+ */
+export function congressesToSync(date: Date): number[] {
+  const current = congressForDate(date);
+  const overlapEnds = Date.UTC(congressStartYear(current), 2, 1);
+  return date.getTime() < overlapEnds ? [current, current - 1] : [current];
+}

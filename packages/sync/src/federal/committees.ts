@@ -110,6 +110,11 @@ export function committeeMemberRows(membership: CommitteeMembership): CommitteeM
   return rows;
 }
 
+/**
+ * Replace the committees and their members. The two files are checked separately: at the
+ * start of a Congress the membership file is nearly empty for weeks while the parties fill
+ * their seats, and replacing the rosters with it would empty every committee page.
+ */
 export async function syncCommitteeRosters(sql: Sql, legislators: LegislatorsClient): Promise<number> {
   const [committees, membership] = await Promise.all([legislators.committees(), legislators.committeeMembership()]);
   const rows = committeeRows(committees);
@@ -119,18 +124,23 @@ export async function syncCommitteeRosters(sql: Sql, legislators: LegislatorsCli
   if (rows.length === 0 || rows.length < stored!.n / 2) {
     throw new Error(`congress-legislators returned ${rows.length} committees (have ${stored!.n}); not replacing`);
   }
+  const known = new Set(rows.map((r) => r.code));
+  const keep = members.filter((m) => known.has(m.committee_code));
+  const [seats] = await sql<{ n: number }[]>`select count(*)::int as n from public.committee_members`;
+  if (keep.length < seats!.n / 2) {
+    throw new Error(
+      `congress-legislators returned ${keep.length} committee seats (have ${seats!.n}); keeping the stored rosters`,
+    );
+  }
   let written = 0;
   await sql.begin(async (tx) => {
     for (const r of rows) if (await upsertIfChanged(tx, 'public.committees', ['code'], r)) written++;
     await tx`update public.committees set current = (code = any(${rows.map((r) => r.code)}::text[]))
               where current is distinct from (code = any(${rows.map((r) => r.code)}::text[]))`;
     // Membership is replaced as a set; it is small (a few thousand rows).
-    const known = new Set(rows.map((r) => r.code));
-    const keep = members.filter((m) => known.has(m.committee_code));
-    const before = await tx<{ n: number }[]>`select count(*)::int as n from public.committee_members`;
     await tx`delete from public.committee_members`;
     await insertMany(tx, 'public.committee_members', keep);
-    if (before[0]!.n !== keep.length) written += Math.abs(before[0]!.n - keep.length);
+    if (seats!.n !== keep.length) written += Math.abs(seats!.n - keep.length);
   });
   return written;
 }
@@ -346,36 +356,46 @@ export async function syncCommittees(
   options: {
     legislators: LegislatorsClient;
     client: CongressClient;
-    congress: number;
+    /** The Congresses whose hearings to read, current first (congressesToSync). */
+    congresses: number[];
     catchUpBatch?: number;
     now?: Date;
   },
 ): Promise<CommitteesCursor> {
   const now = options.now ?? new Date();
   const cursor: CommitteesCursor = { ...run.cursor, meetings: { ...(run.cursor.meetings ?? {}) } };
+  let rosterFailure: unknown;
 
   if (!cursor.rostersAt || now.getTime() - Date.parse(cursor.rostersAt) > ROSTER_MAX_AGE_MS) {
-    run.rowsWritten += await syncCommitteeRosters(run.sql, options.legislators);
-    cursor.rostersAt = now.toISOString();
-    await run.checkpoint(cursor);
+    try {
+      run.rowsWritten += await syncCommitteeRosters(run.sql, options.legislators);
+      cursor.rostersAt = now.toISOString();
+      await run.checkpoint(cursor);
+    } catch (error) {
+      // Hearings and referrals don't depend on the rosters: finish them, then report this.
+      rosterFailure = error;
+      run.log('committee rosters failed; continuing', { error: String(error) });
+    }
   }
 
   try {
-    for (const chamber of ['house', 'senate'] as const) {
-      const key = `${options.congress}-${chamber}`;
-      const result = await syncCommitteeMeetings(
-        run.sql,
-        options.client,
-        options.congress,
-        chamber,
-        cursor.meetings![key],
-        run.outOfTime,
-        now,
-      );
-      run.rowsWritten += result.fetched;
-      // Advance only after a complete pass; an unfinished one is re-listed (and skipped item by item) next run.
-      if (result.complete) cursor.meetings![key] = now.toISOString();
-      run.log('committee meetings', { chamber, ...result });
+    for (const congress of options.congresses) {
+      for (const chamber of ['house', 'senate'] as const) {
+        const key = `${congress}-${chamber}`;
+        const result = await syncCommitteeMeetings(
+          run.sql,
+          options.client,
+          congress,
+          chamber,
+          cursor.meetings![key],
+          run.outOfTime,
+          now,
+        );
+        run.rowsWritten += result.fetched;
+        // Advance only after a complete pass; an unfinished one is re-listed (and skipped item by item) next run.
+        if (result.complete) cursor.meetings![key] = now.toISOString();
+        run.log('committee meetings', { congress, chamber, ...result });
+      }
     }
     const catchUp = await catchUpBillCommittees(run.sql, options.client, options.catchUpBatch ?? 60, run.outOfTime);
     run.rowsWritten += catchUp.written;
@@ -391,6 +411,10 @@ export async function syncCommittees(
   } catch (error) {
     if (!(error instanceof BudgetExhaustedError)) throw error;
     run.log('committees: budget exhausted', {});
+  }
+  if (rosterFailure !== undefined) {
+    await run.checkpoint(cursor);
+    throw rosterFailure;
   }
   return cursor;
 }

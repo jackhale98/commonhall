@@ -202,10 +202,10 @@ export async function syncNominations(
   return { written, seen };
 }
 
-/** One run: executive orders, then nominations for the current Congress. */
+/** One run: executive orders, then nominations for each Congress being followed (current first). */
 export async function syncExecutive(
   run: JobRun<ExecutiveCursor>,
-  options: { federalRegister: FederalRegisterClient; congress: CongressClient; congressNumber: number; now?: Date },
+  options: { federalRegister: FederalRegisterClient; congress: CongressClient; congressNumbers: number[]; now?: Date },
 ): Promise<ExecutiveCursor> {
   const cursor: ExecutiveCursor = { ...run.cursor, nominations: { ...(run.cursor.nominations ?? {}) } };
   const startedAt = (options.now ?? new Date()).toISOString();
@@ -216,11 +216,13 @@ export async function syncExecutive(
     run.log('executive orders', { written: orders.written, newest: orders.newest });
     await run.checkpoint(cursor);
 
-    const key = String(options.congressNumber);
-    const noms = await syncNominations(run.sql, options.congress, options.congressNumber, cursor.nominations![key]);
-    cursor.nominations![key] = startedAt;
-    run.rowsWritten += noms.written;
-    run.log('nominations', noms);
+    for (const number of options.congressNumbers) {
+      const key = String(number);
+      const noms = await syncNominations(run.sql, options.congress, number, cursor.nominations![key]);
+      cursor.nominations![key] = startedAt;
+      run.rowsWritten += noms.written;
+      run.log('nominations', { congress: number, ...noms });
+    }
   } catch (error) {
     // Out of requests: keep what was saved; the next run picks up from the cursor.
     if (!(error instanceof BudgetExhaustedError)) throw error;

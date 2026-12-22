@@ -36,6 +36,7 @@ export function backfillExtraSteps(deps: StepDeps) {
     run.rowsWritten += result.rowsWritten;
     state.votes = result.cursor;
     run.log('votes backfilled', { house: result.house, senate: result.senate, complete: result.complete });
+    if (result.failure !== undefined) throw result.failure;
     if (result.complete) state.votesDone = true;
     return result.complete;
   };

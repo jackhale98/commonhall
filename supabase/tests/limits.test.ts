@@ -32,6 +32,23 @@ describe('per-client limits', () => {
     expect(keys.every((k) => /^[0-9a-f]{64}$/.test(k.client))).toBe(true);
   });
 
+  it('counts an IPv6 home as one client, and each IPv4 address on its own', async () => {
+    const key = async (ip: string) => {
+      const [row] = await sql<{ k: string }[]>`select private.client_key(${ip}) as k`;
+      return row!.k;
+    };
+    // Any address in one /64 network is the same home.
+    expect(await key('2001:db8:1:2:aaaa::1')).toBe(await key('2001:db8:1:2:ffff:1:2:3'));
+    expect(await key('2001:db8:1:2::1')).not.toBe(await key('2001:db8:1:3::1'));
+    expect(await key('::ffff:203.0.113.1')).not.toBe(await key('::ffff:203.0.113.2'));
+    expect(await key('203.0.113.1')).not.toBe(await key('203.0.113.2'));
+    expect(await key('not an address')).toMatch(/^[0-9a-f]{64}$/);
+    // Keyed: the plain hash of an address and the date doesn't match.
+    const [plain] = await sql<{ k: string }[]>`
+      select encode(sha256(convert_to('203.0.113.1|' || current_date::text, 'UTF8')), 'hex') as k`;
+    expect(await key('203.0.113.1')).not.toBe(plain!.k);
+  });
+
   it('reads the client address from the gateway headers', () => {
     expect(clientIp(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.2' }))).toBe('198.51.100.7');
     expect(clientIp(new Headers({ 'cf-connecting-ip': '198.51.100.8', 'x-forwarded-for': '1.1.1.1' }))).toBe(

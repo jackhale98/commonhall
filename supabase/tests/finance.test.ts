@@ -123,6 +123,22 @@ describe('sync-finance', () => {
     expect(Number(f!.receipts)).toBe(4413931.4);
   });
 
+  it('keeps last cycle’s figures until the new one has a report', async () => {
+    await run(fakeFec().fetch);
+    // January: the member's next election moves on, and the FEC has nothing filed for it.
+    await sql`update public.members set next_election = 2032 where bioguide_id = 'W000817'`;
+    await sql`update public.member_finance set fetched_at = now() - interval '8 days'`;
+    const empty: FetchLike = async () =>
+      new Response(JSON.stringify({ pagination: { count: 0, pages: 0, per_page: 20 }, results: [] }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    expect((await run(empty)).status).toBe('ok');
+    const [row] = await sql`select receipts, election_year, fetched_at > now() - interval '1 hour' as fresh
+                              from public.member_finance where member_id = 'W000817'`;
+    expect(Number(row!.receipts)).toBe(4413931.4);
+    expect(row).toMatchObject({ election_year: 2030, fresh: true });
+  });
+
   it('is public to read', async () => {
     await run(fakeFec().fetch);
     const rows = await asAnon(sql, (tx) => tx`select member_id from public.member_finance where member_id = 'W000817'`);

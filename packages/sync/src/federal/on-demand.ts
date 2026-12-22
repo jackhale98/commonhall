@@ -22,6 +22,20 @@ export const ON_DEMAND_API = 'congress-ondemand';
 /** Upstream requests per hour that anonymous visitors can trigger in total. */
 export const ON_DEMAND_HOURLY_CAP = 300;
 
+/** archive_cache keeps the newest lookups up to this size; a large bill is about 100 kB. */
+export const ARCHIVE_CACHE_MAX_BYTES = 20 * 1024 * 1024;
+
+/** Drop the oldest cached lookups beyond the size cap, so visitors can't fill the database. */
+export async function trimArchiveCache(sql: Sql, maxBytes = ARCHIVE_CACHE_MAX_BYTES): Promise<number> {
+  const removed = await sql`
+    delete from public.archive_cache c
+     using (select key, sum(pg_column_size(payload)) over (order by fetched_at desc, key) as total
+              from public.archive_cache) s
+     where s.key = c.key and s.total > ${maxBytes}
+     returning 1`;
+  return removed.length;
+}
+
 export interface OnDemandMember {
   bioguide_id: string;
   name: string;
@@ -238,6 +252,7 @@ export async function getOnDemand(
       insert into public.archive_cache (key, payload, fetched_at, expires_at)
       values (${key}, ${sql.json(payload as never)}, now(), now() + ${ttl}::interval)
       on conflict (key) do update set payload = excluded.payload, fetched_at = now(), expires_at = excluded.expires_at`;
+    await trimArchiveCache(sql);
     return { payload, cached: false };
   } finally {
     if (client.budget.used > 0) await sql`select public.record_api_usage(${ON_DEMAND_API}, ${client.budget.used})`;

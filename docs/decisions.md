@@ -2562,3 +2562,63 @@ so the state legislature tables move there.
   its build read from the Worker. (3) The Postgres tables are dropped, and the
   freshness and coverage checks read counts the sync records. Each phase ships on its
   own, so the site keeps working throughout.
+
+## 134. The change of Congress: both are followed for two months
+
+An audit in December 2026 found that on January 3, 2027 every federal job would have
+dropped the 119th Congress at once, the site would have switched to an all but empty
+120th, and the monthly trim would have run two days later.
+
+- **Syncs follow both.** `congressesToSync` gives the current Congress and, until March
+  1, the one that just ended: bills passed in its last days are signed and numbered as
+  laws in January. The bill sync moves its cursor to `previous`, unfinished window
+  included, starts the new Congress from the same moment, and gives the old one the first
+  quarter of each run's time and requests, so the thousands of bills introduced in
+  January can't crowd out the last signatures. Hearings and nominations follow both too;
+  votes follow the old Congress's second session for two weeks (`votePeriods`).
+- **The site waits.** `shownCongress` keeps the previous Congress on the site until the
+  new one has 500 bills and 10 roll calls, or until March 1.
+- **senate.gov serves the old session's vote list under the new address.** The sync took
+  it as the new one, asked for votes that don't exist and failed before reaching the
+  House. The list's own Congress and session are now checked. No list is normal for a
+  session's first 45 days; after that, and for any other error, the job fails, but only
+  after the House has run.
+- **New senators.** A vote with a senator not yet in `members` was stored without that
+  position for good. It is now read again once a day for up to a month.
+- **Near-empty files.** Members (under 80% of the stored count), committee seats (under
+  half) and campaign figures (a new election cycle with nothing filed) keep what is
+  stored. The first two report an error until the source fills up.
+- **The trim** (§94, migration 078) starts two months after a Congress ends and spares
+  bills anyone follows, discusses or asked to discuss, and bills that were reported, put
+  on a calendar or voted on (rule 5).
+
+## 135. Tighter limits on searches, lookups and the data Worker's cache
+
+- **Search** reads at most 200 characters and 12 words, and compares spellings only for
+  queries of up to six words (migration 079). A 300-word query had taken 11.7 seconds on
+  17,000 bills.
+- **IPv6 callers are counted by /64 network**, the smallest block a home is given: one
+  device can use any address in it, so counting single addresses limited nothing.
+- **Client hashes are keyed** with a random secret made in the database. The plain daily
+  hash (§106) could be undone for IPv4 by trying every address.
+- **`archive_cache` keeps 20 MB**, newest first. Visitors could fill the database by
+  asking for old bills.
+- **The data Worker caches by the parameters a read uses**, in a fixed order, so made-up
+  ones can't send every request to D1.
+
+## 136. Stay on Supabase for accounts, finish moving bulk public data to D1
+
+The question was whether to leave Supabase now that the maintainer pays for Cloudflare's
+Workers plan. No: Supabase holds what D1 has no equal for (sign-in, row-level security
+on follows and discussions, `pg_cron`, the Edge Functions), and that data is small. What
+fills the 500 MB is public, read-only data that could be loaded again, so §133's plan
+stands and can go on to other bulky tables if the size alarm returns.
+
+- **Room on the plan.** It includes 5 GB of D1 storage, 25 billion rows read and 50
+  million written a month, shared by every app on the account. CommonHall needs a small
+  part of each. D1 bills use past those amounts and doesn't stop. One database holds at
+  most 10 GB.
+- **Phase 1 had never happened.** The December 17 "Deploy data Worker" run was green
+  because it skipped every step: the Cloudflare secrets were not in GitHub. The Worker
+  didn't exist and the database had no tables. The workflow now fails without its
+  secrets, except on a fork.

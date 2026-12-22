@@ -5,7 +5,6 @@
  * With no Supabase configured (a fresh fork, CI on pull requests) everything is
  * empty and the build still succeeds.
  */
-import { congressForDate } from '@civic/congress-client/ids';
 import demoData from '../data/demo.json';
 import {
   BILL_COMMITTEE_COLUMNS,
@@ -70,6 +69,7 @@ import {
   type OperatingSummary,
 } from './city';
 import { voteAbout } from './votes';
+import { shownCongress } from './congress';
 import { committeeSlug } from '@civic/congress-client/boston-committees';
 import {
   RestError,
@@ -99,8 +99,6 @@ import {
   STATE_BILL_COLUMNS,
   type StateBill,
 } from './types';
-
-export const CURRENT_CONGRESS = congressForDate(new Date());
 
 // ---- Demo mode: answer the same queries from the bundled sample data -------
 
@@ -185,6 +183,20 @@ async function selectAllOptional<T>(table: string, params: Params = {}): Promise
 function select<T>(table: string, params: Params = {}): Promise<T[]> {
   return DEMO ? Promise.resolve(demoQuery<T>(table, params)) : restSelect<T>(table, params);
 }
+
+const congress = DEMO
+  ? { shown: Math.max(...DEMO_TABLES.bills!.map((b) => Number(b.congress))), upcoming: null }
+  : await shownCongress(
+      new Date(),
+      async (table, number, atLeast) =>
+        (await select<{ id: string }>(table, { select: 'id', congress: `eq.${number}`, limit: atLeast })).length >=
+        atLeast,
+    );
+
+/** The Congress the site's lists, counts and votes are about. */
+export const CURRENT_CONGRESS = congress.shown;
+/** A Congress that has begun but has too little loaded to show yet (January and February of odd years). */
+export const UPCOMING_CONGRESS: number | null = congress.upcoming;
 
 /** Optional cap for quick local builds (e.g. SITE_MAX_BILL_PAGES=200). */
 const MAX_BILL_PAGES = Number(process.env.SITE_MAX_BILL_PAGES ?? 0) || undefined;

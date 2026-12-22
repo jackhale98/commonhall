@@ -5,15 +5,15 @@
  * capped so six runs stay within ~3,500 Congress.gov requests an hour, leaving
  * headroom for on-demand fetches.
  */
-import { CongressClient, SenateClient, congressForDate } from '@civic/congress-client';
+import { CongressClient, SenateClient, congressesToSync } from '@civic/congress-client';
 import {
   BILLS_JOB,
   billEvents,
   hourlyBudget,
   runJob,
-  sessionsToSync,
-  syncBillsIncremental,
-  syncVotes,
+  syncBillsAcrossCongresses,
+  syncVotePeriods,
+  votePeriods,
   VOTES_JOB,
   writeFeedEvents,
   type BillsCursor,
@@ -22,7 +22,8 @@ import {
 import { env, envNumber, serveJob, timeLimitMs } from '../_shared/runtime.ts';
 
 serveJob('sync-federal', async ({ sql, log }) => {
-  const congress = congressForDate(new Date());
+  // Two Congresses for the first two months of a new one: the last bills of the old are still being signed.
+  const congresses = congressesToSync(new Date());
   const budget = await hourlyBudget(sql, 'congress', envNumber('SYNC_FEDERAL_RUN_CAP', 580));
   const client = new CongressClient({ apiKey: env('CONGRESS_API_KEY'), budget });
   const limit = timeLimitMs();
@@ -35,18 +36,13 @@ serveJob('sync-federal', async ({ sql, log }) => {
     timeLimitMs: Math.round(limit * 0.3),
     budgets: { congress: budget },
     log,
-    run: async (ctx) =>
-      (
-        await syncVotes(sql, ctx.cursor, {
-          congress,
-          sessions: sessionsToSync(new Date()),
-          client,
-          senate: new SenateClient(),
-          outOfTime: ctx.outOfTime,
-          log,
-          senateLimit: 20,
-        })
-      ).cursor,
+    run: (ctx) =>
+      syncVotePeriods(ctx, {
+        periods: votePeriods(new Date()),
+        client,
+        senate: new SenateClient(),
+        senateLimit: 20,
+      }),
   });
 
   const bills = await runJob<BillsCursor>({
@@ -55,16 +51,14 @@ serveJob('sync-federal', async ({ sql, log }) => {
     timeLimitMs: Math.max(10_000, limit - (Date.now() - started)),
     budgets: { congress: budget },
     log,
-    run: async (ctx) =>
-      (
-        await syncBillsIncremental(ctx, {
-          congress,
-          client,
-          concurrency: envNumber('SYNC_CONCURRENCY', 3),
-          onChange: (change) => writeFeedEvents(sql, billEvents(change)),
-        })
-      ).cursor,
+    run: (ctx) =>
+      syncBillsAcrossCongresses(ctx, {
+        congresses,
+        client,
+        concurrency: envNumber('SYNC_CONCURRENCY', 3),
+        onChange: (change) => writeFeedEvents(sql, billEvents(change)),
+      }),
   });
 
-  return { congress, votes, bills };
+  return { congresses, votes, bills };
 });

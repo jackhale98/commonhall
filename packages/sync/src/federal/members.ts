@@ -134,6 +134,14 @@ export async function syncMembers(
   }
   if (currentIds.size === 0)
     throw new Error('Congress.gov returned no current members; refusing to mark everyone former');
+  // Congress has about 535 members at any time. In the first days of a new Congress the
+  // list can be partly filled, and everyone missing from it would be marked as having left.
+  const [stored] = await sql<{ n: number }[]>`select count(*)::int as n from public.members where current`;
+  if (currentIds.size < stored!.n * 0.8) {
+    throw new Error(
+      `Congress.gov returned ${currentIds.size} current members (have ${stored!.n}); keeping the stored list for now`,
+    );
+  }
 
   const [legislators, social] = await Promise.all([options.legislators.current(), options.legislators.social()]);
   const summaries = legislators.map(summarizeLegislator);

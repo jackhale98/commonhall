@@ -167,7 +167,7 @@ Nothing that starts with `PUBLIC_` may ever hold a secret.
 | Load Supreme Court Database | monthly (3rd, 07:41 UTC) and manually | `SUPABASE_DB_URL` |
 | Load Middletown agendas | 11:37 UTC daily and manually | `SUPABASE_DB_URL` (installs `pdftotext`) |
 | Sync health | every 6 hours (01:13, 07:13, 13:13, 19:13 UTC) and manually | `SUPABASE_DB_URL`; optional `HEARTBEAT_URL` |
-| Deploy data Worker | push to `main` touching `workers/data/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (skips cleanly without them), `STATE_DATA_TOKEN` |
+| Deploy data Worker | push to `main` touching `workers/data/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `STATE_DATA_TOKEN` (fails without them; a fork without the first two skips) |
 | Copy state data to D1 | manually, once, after the first Worker deploy | `SUPABASE_DB_URL`, `STATE_DATA_TOKEN` |
 
 **Sync health** is how you hear that something broke. It fails when a job's last run

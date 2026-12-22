@@ -1,8 +1,9 @@
 name: Deploy data Worker
 
 # Applies D1 migrations and deploys the data Worker (workers/data, docs/decisions.md
-# §133) to Cloudflare. Skips cleanly until CLOUDFLARE_API_TOKEN and
-# CLOUDFLARE_ACCOUNT_ID are configured (e.g. on a fresh fork).
+# §133) to Cloudflare. Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID: without
+# them a fork skips, and any other repository fails, so a Worker that was never deployed
+# doesn't look like a success (docs/decisions.md §136).
 on:
   push:
     branches: [main]
@@ -32,10 +33,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          IS_FORK: ${{ github.event.repository.fork }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "Cloudflare secrets not configured; skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+            if [ "$IS_FORK" = "true" ]; then
+              echo "::notice::Cloudflare secrets not configured; skipping."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set, so the data Worker was not deployed."
+              exit 1
+            fi
           fi
       - if: steps.config.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,7 +73,8 @@ jobs:
           STATE_DATA_TOKEN: ${{ secrets.STATE_DATA_TOKEN }}
         run: |
           if [ -z "$STATE_DATA_TOKEN" ]; then
-            echo "STATE_DATA_TOKEN not configured; the Worker refuses writes until it is."
+            echo "::error::STATE_DATA_TOKEN is not set: the Worker is deployed but refuses writes until it is."
+            exit 1
           else
             printf '%s' "$STATE_DATA_TOKEN" | npx --yes "$WRANGLER" secret put INGEST_TOKEN
           fi

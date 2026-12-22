@@ -65,7 +65,7 @@ const run = (fetch: FetchLike, now = new Date('2026-10-09T01:00:00Z')) =>
           budget: new RequestBudget(100, 'congress'),
           sleep: async () => undefined,
         }),
-        congress: 119,
+        congresses: [119],
         now,
       }),
   });
@@ -112,6 +112,21 @@ describe('sync-committees', () => {
     expect(api.calls.filter((u) => /\/committee-meeting\/119\/house\/\d+$/.test(u.pathname))).toHaveLength(0);
     const list = api.calls.find((u) => u.pathname === '/v3/committee-meeting/119/house')!;
     expect(list.searchParams.get('fromDateTime')).toBe('2026-10-09T01:00:00Z');
+  });
+
+  it('keeps the rosters when the membership file is nearly empty, and still reads hearings', async () => {
+    const api = fakes();
+    await run(api.fetch);
+    const [before] = await sql<{ n: number }[]>`select count(*)::int as n from public.committee_members`;
+    await sql`delete from public.committee_meetings`;
+    const emptied: FetchLike = (input) =>
+      String(input).includes('committee-membership-current.json') ? Promise.resolve(json({})) : api.fetch(input);
+    const result = await run(emptied, new Date('2027-01-04T12:00:00Z'));
+    expect(result.status).toBe('error');
+    expect(result.reason).toMatch(/keeping the stored rosters/);
+    const [after] = await sql<{ n: number }[]>`select count(*)::int as n from public.committee_members`;
+    expect(after!.n).toBe(before!.n);
+    expect((await sql`select 1 from public.committee_meetings`).length).toBeGreaterThan(0);
   });
 
   it('is public to read', async () => {

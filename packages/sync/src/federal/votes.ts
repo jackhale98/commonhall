@@ -14,19 +14,25 @@
  * Each vote tied to a bill emits one feed event for that bill.
  */
 import {
+  HttpError,
   billId,
   billLabel,
+  congressForDate,
+  congressStartYear,
   normalizePosition,
+  parseVoteId,
   senateDocTypeToBillType,
   voteHtmlUrl,
   voteId,
   type CongressClient,
   type HouseVoteListItem,
   type SenateClient,
+  type SenateMenu,
   type SenateVote,
   type VotePosition,
 } from '@civic/congress-client';
 import { upsertIfChanged, type Sql } from '../db.ts';
+import type { JobRun } from '../job.ts';
 import { partyCode, stateCode, toTimestamp } from '../text.ts';
 import { writeFeedEvents, type FeedEventRow } from './events.ts';
 import { nominationIdFromSenate } from './executive.ts';
@@ -236,7 +242,20 @@ export const VOTES_JOB = 'federal-votes';
 export interface VotesCursor extends Record<string, unknown> {
   /** Senate: highest roll number synced per `${congress}-${session}`. */
   senate?: Record<string, number>;
+  /**
+   * Senate votes stored without some senators' positions, because the senator was not in
+   * `members` yet (new senators, in January above all): when each was first and last read.
+   */
+  incomplete?: Record<string, { first: string; last: string }>;
 }
+
+/** Re-read a vote that is missing senators once a day, for a month. */
+const INCOMPLETE_RETRY_MS = 20 * 3_600_000;
+const INCOMPLETE_GIVE_UP_MS = 30 * 86_400_000;
+/** At most this many re-reads a run (one senate.gov request each). */
+const INCOMPLETE_PER_RUN = 10;
+/** How long into a year senate.gov may have no list for the new session. */
+const NEW_SESSION_DAYS = 45;
 
 export interface SyncVotesOptions {
   congress: number;
@@ -249,6 +268,7 @@ export interface SyncVotesOptions {
   senateLimit?: number;
   /** Pause between senate.gov requests. */
   senateDelayMs?: number;
+  now?: () => Date;
 }
 
 /** House: new or updated roll calls for the given sessions. */
@@ -366,26 +386,71 @@ export async function syncSenateVote(
   return { ...result, unmatched, totalsMatchCount: v.totalsMatchCount, vote };
 }
 
+/**
+ * A session's roll-call list, or null when it has none yet. In the first weeks of a session
+ * senate.gov answers 404 or serves the previous session's list, so the list's own Congress
+ * and session are checked. Any other failure is an error: a Senate outage must not look like
+ * a quiet day.
+ */
+export async function senateMenu(
+  senate: Pick<SenateClient, 'getMenu'>,
+  congress: number,
+  session: number,
+  now: Date,
+): Promise<SenateMenu | null> {
+  const opened = Date.UTC(congressStartYear(congress) + session - 1, 0, 3);
+  const isNew = now.getTime() - opened < NEW_SESSION_DAYS * 86_400_000;
+  try {
+    const menu = await senate.getMenu(congress, session);
+    if (menu.congress === congress && menu.session === session) return menu;
+    if (isNew) return null;
+    throw new Error(
+      `senate.gov's list for ${congress}-${session} is for ${menu.congress}-${menu.session}; not reading it`,
+    );
+  } catch (error) {
+    if (isNew && error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function syncSenateVotes(
   sql: Sql,
   cursor: VotesCursor,
   options: SyncVotesOptions,
 ): Promise<{ rowsWritten: number; votes: number; cursor: VotesCursor; unmatched: number; complete: boolean }> {
+  const now = options.now?.() ?? new Date();
   const done = { ...(cursor.senate ?? {}) };
+  const incomplete = { ...(cursor.incomplete ?? {}) };
   let rowsWritten = 0;
   let votes = 0;
   let unmatched = 0;
   const limit = options.senateLimit ?? 50;
   const maps = await lisMap(sql);
+  const read = async (session: number, roll: number) => {
+    if (votes > 0 && options.senateDelayMs) await new Promise((r) => setTimeout(r, options.senateDelayMs));
+    const result = await syncSenateVote(sql, options.senate, options.congress, session, roll, maps);
+    if (!result.totalsMatchCount) options.log('senate totals differ from count block', { vote: result.vote.id });
+    rowsWritten += result.rowsWritten;
+    unmatched += result.unmatched;
+    votes += 1;
+    const id = result.vote.id;
+    if (result.unmatched === 0) delete incomplete[id];
+    else incomplete[id] = { first: incomplete[id]?.first ?? now.toISOString(), last: now.toISOString() };
+  };
+  const state = (complete: boolean) => ({
+    rowsWritten,
+    votes,
+    cursor: { ...cursor, senate: done, incomplete },
+    unmatched,
+    complete,
+  });
+
   // Newest first, like the House. Roll calls already stored are skipped, so the order is free.
   for (const session of [...options.sessions].sort((a, b) => b - a)) {
     const key = `${options.congress}-${session}`;
-    let menu;
-    try {
-      menu = await options.senate.getMenu(options.congress, session);
-    } catch (error) {
-      // No menu yet (e.g. the first days of a session) is not an error.
-      options.log('senate menu unavailable', { key, error: (error as Error).message });
+    const menu = await senateMenu(options.senate, options.congress, session, now);
+    if (!menu) {
+      options.log('no Senate votes listed yet', { key });
       continue;
     }
     const stored = new Set(
@@ -400,19 +465,27 @@ export async function syncSenateVotes(
       .filter((n) => !stored.has(n))
       .sort((a, b) => b - a);
     for (const roll of todo) {
-      if (options.outOfTime() || votes >= limit) {
-        return { rowsWritten, votes, cursor: { ...cursor, senate: done }, unmatched, complete: false };
-      }
-      if (votes > 0 && options.senateDelayMs) await new Promise((r) => setTimeout(r, options.senateDelayMs));
-      const result = await syncSenateVote(sql, options.senate, options.congress, session, roll, maps);
-      if (!result.totalsMatchCount) options.log('senate totals differ from count block', { vote: result.vote.id });
-      rowsWritten += result.rowsWritten;
-      unmatched += result.unmatched;
-      votes += 1;
+      if (options.outOfTime() || votes >= limit) return state(false);
+      await read(session, roll);
       done[key] = Math.max(done[key] ?? 0, roll);
     }
   }
-  return { rowsWritten, votes, cursor: { ...cursor, senate: done }, unmatched, complete: true };
+
+  // Votes read before their senators were in `members`: try again daily, for a month.
+  let retried = 0;
+  for (const [id, seen] of Object.entries(incomplete)) {
+    const ref = parseVoteId(id);
+    if (!ref || now.getTime() - Date.parse(seen.first) > INCOMPLETE_GIVE_UP_MS) {
+      options.log('senators still unknown for a vote after a month; giving up', { vote: id });
+      delete incomplete[id];
+      continue;
+    }
+    if (ref.congress !== options.congress || now.getTime() - Date.parse(seen.last) < INCOMPLETE_RETRY_MS) continue;
+    if (options.outOfTime() || retried >= INCOMPLETE_PER_RUN) break;
+    await read(ref.session, ref.rollNumber);
+    retried += 1;
+  }
+  return state(true);
 }
 
 /** Sessions to check: the current one, plus the previous one for two weeks after a new session starts. */
@@ -426,16 +499,40 @@ export function sessionsToSync(now: Date): number[] {
 }
 
 /**
+ * The Congress and sessions to check for votes: the current ones and, for the first two weeks
+ * of a new Congress, the last session of the one before (its final votes and corrections).
+ */
+export function votePeriods(now: Date): { congress: number; sessions: number[] }[] {
+  const congress = congressForDate(now);
+  const current = { congress, sessions: sessionsToSync(now) };
+  const newCongress = now.getTime() - Date.UTC(congressStartYear(congress), 0, 3) < 14 * 86_400_000;
+  return newCongress ? [current, { congress: congress - 1, sessions: [2] }] : [current];
+}
+
+/**
  * One run of the votes job, used by sync-federal and the backfill. The Senate goes first because
  * it is capped per run (senateLimit); the House then uses the rest of the time. Each chamber
- * resumes where it stopped, so neither waits for the other to finish.
+ * resumes where it stopped, so neither waits for the other to finish. If senate.gov fails, the
+ * House still runs and `failure` carries the Senate's error, for the caller to throw.
  */
 export async function syncVotes(
   sql: Sql,
   cursor: VotesCursor,
   options: SyncVotesOptions,
-): Promise<{ cursor: VotesCursor; rowsWritten: number; complete: boolean; house: number; senate: number }> {
-  const senate = await syncSenateVotes(sql, cursor, options);
+): Promise<{
+  cursor: VotesCursor;
+  rowsWritten: number;
+  complete: boolean;
+  house: number;
+  senate: number;
+  failure?: unknown;
+}> {
+  let failure: unknown;
+  const senate = await syncSenateVotes(sql, cursor, options).catch((error: unknown) => {
+    failure = error;
+    options.log('Senate votes failed; continuing with the House', { error: String(error) });
+    return { rowsWritten: 0, votes: 0, cursor, unmatched: 0, complete: false };
+  });
   if (senate.unmatched > 0) options.log('senate positions without a known senator', { count: senate.unmatched });
   const house = options.outOfTime()
     ? { rowsWritten: 0, votes: 0, complete: false }
@@ -446,5 +543,27 @@ export async function syncVotes(
     complete: senate.complete && house.complete,
     house: house.votes,
     senate: senate.votes,
+    ...(failure === undefined ? {} : { failure }),
   };
+}
+
+/** The votes job: every period in `votePeriods`. Errors are thrown only after each chamber has had its turn. */
+export async function syncVotePeriods(
+  run: JobRun<VotesCursor>,
+  options: Omit<SyncVotesOptions, 'congress' | 'sessions' | 'outOfTime' | 'log'> & {
+    periods: { congress: number; sessions: number[] }[];
+  },
+): Promise<VotesCursor> {
+  const { periods, ...rest } = options;
+  let cursor = run.cursor;
+  let failure: unknown;
+  for (const period of periods) {
+    const result = await syncVotes(run.sql, cursor, { ...rest, ...period, outOfTime: run.outOfTime, log: run.log });
+    cursor = result.cursor;
+    run.rowsWritten += result.rowsWritten;
+    await run.checkpoint(cursor);
+    failure ??= result.failure;
+  }
+  if (failure !== undefined) throw failure;
+  return cursor;
 }

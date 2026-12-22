@@ -3,6 +3,7 @@ import {
   billId,
   billLabel,
   congressForDate,
+  congressesToSync,
   congressGovBillUrl,
   congressStartYear,
   parseBillId,
@@ -36,6 +37,12 @@ describe('ids', () => {
     expect(congressForDate(new Date('2026-10-08T00:00:00Z'))).toBe(119);
     expect(congressForDate(new Date('2027-01-02T00:00:00Z'))).toBe(119);
     expect(congressForDate(new Date('2027-01-03T12:00:00Z'))).toBe(120);
+    // Both are followed until March, so bills signed in January still become laws here.
+    expect(congressesToSync(new Date('2027-01-02T00:00:00Z'))).toEqual([119]);
+    expect(congressesToSync(new Date('2027-01-05T00:00:00Z'))).toEqual([120, 119]);
+    expect(congressesToSync(new Date('2027-02-28T23:00:00Z'))).toEqual([120, 119]);
+    expect(congressesToSync(new Date('2027-03-01T00:00:00Z'))).toEqual([120]);
+    expect(congressesToSync(new Date('2028-01-05T00:00:00Z'))).toEqual([120]);
   });
 });
 

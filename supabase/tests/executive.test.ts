@@ -41,7 +41,7 @@ async function run(fetch: FetchLike) {
       syncExecutive(ctx, {
         federalRegister: new FederalRegisterClient({ fetch }),
         congress: new CongressClient({ apiKey: 'test', fetch, budget, sleep: async () => undefined }),
-        congressNumber: 119,
+        congressNumbers: [119],
         now: new Date('2026-10-09T00:00:00Z'),
       }),
   });
