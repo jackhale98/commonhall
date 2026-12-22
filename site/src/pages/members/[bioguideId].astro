@@ -74,10 +74,16 @@ const sponsored = sponsoredBy.get(member.bioguide_id) ?? [];
 const cosponsored = cosponsorCounts.get(member.bioguide_id) ?? 0;
 const role = memberRole(member);
 const laws = sponsored.filter((b) => b.status === 'law').length;
-const social = Object.entries(member.social ?? {});
+const social = Object.entries(member.social ?? {}).flatMap(([k, v]) => {
+  const url = safeUrl(v);
+  return url ? [[k, url] as const] : [];
+});
 // The quickest ways to reach the office, beside Follow: call, then the contact form or website.
 const phone = member.phone ? member.phone.replace(/[^\d+]/g, '') : null;
-const write = safeUrl(member.contact_form ?? member.website ?? null);
+// An upstream address that isn't a working web address ("hhttps://…") is left out.
+const website = safeUrl(member.website ?? null);
+const contactForm = safeUrl(member.contact_form ?? null);
+const write = contactForm ?? website;
 const SHOWN_BILLS = 5;
 // Jump links to the page's sections, for a long page on a phone.
 const jumps = [
@@ -124,7 +130,7 @@ const SOCIAL_LABELS: Record<string, string> = {
       )}
       {member.current && write && (
         <a class="button" href={write} rel="noopener">
-          {member.contact_form ? 'Write to them' : 'Website'}
+          {contactForm ? 'Write to them' : 'Website'}
         </a>
       )}
     </div>
@@ -233,16 +239,16 @@ const SOCIAL_LABELS: Record<string, string> = {
           Contact
         </h2>
         <ul class="plain">
-          {member.website && (
+          {website && (
             <li>
-              <a href={safeUrl(member.website) ?? undefined} rel="noopener">
+              <a href={website} rel="noopener">
                 Official website
               </a>
             </li>
           )}
-          {member.contact_form && (
+          {contactForm && (
             <li>
-              <a href={safeUrl(member.contact_form) ?? undefined} rel="noopener">
+              <a href={contactForm} rel="noopener">
                 Contact form
               </a>
             </li>
@@ -255,12 +261,12 @@ const SOCIAL_LABELS: Record<string, string> = {
           {member.office && <li>{member.office}</li>}
           {social.map(([k, url]) => (
             <li>
-              <a href={safeUrl(url) ?? undefined} rel="noopener">
+              <a href={url} rel="noopener">
                 {SOCIAL_LABELS[k] ?? k}
               </a>
             </li>
           ))}
-          {!member.website && !member.phone && !member.office && social.length === 0 && (
+          {!write && !member.phone && !member.office && social.length === 0 && (
             <li class="muted">No contact details on file.</li>
           )}
         </ul>

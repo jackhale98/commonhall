@@ -23,6 +23,8 @@ const pageSize = () => (typeof window !== 'undefined' && window.matchMedia('(max
 interface Props {
   /** Prerendered rows: the largest projects. */
   initial: ProjectRow[];
+  /** How many projects there are and what they come to, for the count before the full list loads. */
+  totals: { projects: number; amount: number };
   /** The city's capital.json, with every project. */
   jsonUrl: string;
   departments: string[];
@@ -45,6 +47,7 @@ interface Props {
  */
 export default function CapitalExplorer({
   initial,
+  totals,
   jsonUrl,
   departments,
   areas,
@@ -54,6 +57,7 @@ export default function CapitalExplorer({
   spentText,
 }: Props) {
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [q, setQ] = useState('');
   const [dept, setDept] = useState('');
   const [hood, setHood] = useState('');
@@ -67,10 +71,12 @@ export default function CapitalExplorer({
     fetch(jsonUrl)
       .then((r) => (r.ok ? (r.json() as Promise<ProjectRow[]>) : Promise.reject(new Error(String(r.status)))))
       .then(setRows)
-      .catch(() => undefined);
+      .catch(() => setFailed(true));
   }, [jsonUrl]);
 
   const all = rows ?? initial;
+  // Until the full list arrives, only the largest projects are here to count or search.
+  const partial = !rows && totals.projects > initial.length;
   const hits = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter((p) => {
@@ -142,8 +148,22 @@ export default function CapitalExplorer({
         </div>
       </form>
       <p class="small muted" aria-live="polite">
-        {hits.length.toLocaleString()} {hits.length === 1 ? 'project' : 'projects'} · {formatMoney(total)}{' '}
-        {hasTotals ? 'in total' : `this year`}
+        {partial && !active ? (
+          <>
+            The largest {initial.length} of {totals.projects.toLocaleString()} projects · {formatMoney(totals.amount)}{' '}
+            {hasTotals ? 'in total' : 'this year'} for all of them
+          </>
+        ) : partial ? (
+          <>
+            {hits.length.toLocaleString()} of the {initial.length} largest projects
+          </>
+        ) : (
+          <>
+            {hits.length.toLocaleString()} {hits.length === 1 ? 'project' : 'projects'} · {formatMoney(total)}{' '}
+            {hasTotals ? 'in total' : 'this year'}
+          </>
+        )}
+        {failed && '. The full list couldn’t be loaded; reload the page to try again.'}
       </p>
       {hits.length > 0 && (
         <div class="panel">

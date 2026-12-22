@@ -304,6 +304,10 @@ const about = covers.length > 2 ? `${covers.slice(0, -1).join(', ')}, and ${cove
             .sort((a, b) => size(b) - size(a))
             .slice(0, 10)
             .map(projectRow)}
+          totals={{
+            projects: projects.length,
+            amount: sum(projects, (p) => (projects.some((x) => x.total !== null) ? (p.total ?? 0) : p.thisYear)),
+          }}
           jsonUrl={cityHref(city, 'capital.json')}
           departments={distinct('department')}
           areas={distinct('area')}
@@ -401,6 +405,10 @@ const about = covers.length > 2 ? `${covers.slice(0, -1).join(', ')}, and ${cove
   }
   section + section {
     margin-top: var(--space-5);
+  }
+  /* Panels side by side start on one line: the grid's gap is the space between them. */
+  .budget-charts > section {
+    margin-top: 0;
   }
   :global(.capital-list p) {
     margin: 0;

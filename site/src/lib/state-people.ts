@@ -186,7 +186,8 @@ const longDate = (iso: string) =>
  * dates), or the last one and when it ended, or the next one if it hasn't begun.
  * Open States often leaves a session's end open (or gives the end of the two-year
  * term), so a session with no bill action (`lastAction`) in a month is described by
- * that instead of as in session.
+ * that instead of as in session. Bill action after the end date means only the formal
+ * sessions ended.
  */
 export function sessionStatus(sessions: StateSession[], today: string, lastAction?: string | null): string | null {
   const regular = sessions.filter((s) => !s.classification || s.classification === 'primary');
@@ -211,7 +212,14 @@ export function sessionStatus(sessions: StateSession[], today: string, lastActio
     .filter((s) => s.end_date && s.end_date < today)
     .sort((a, b) => b.end_date!.localeCompare(a.end_date!))[0];
   const parts: string[] = [];
-  if (last) parts.push(`The ${label(last)} ended in ${monthYear(last.end_date!)}.`);
+  if (last) {
+    // Massachusetts ends formal sessions on July 31 and goes on passing bills informally until the next term.
+    parts.push(
+      lastAction && lastAction > last.end_date!
+        ? `The ${label(last)}’s formal sessions ended in ${monthYear(last.end_date!)}; its latest bill action was ${longDate(lastAction)}.`
+        : `The ${label(last)} ended in ${monthYear(last.end_date!)}.`,
+    );
+  }
   if (next) parts.push(`The ${label(next)} begins in ${monthYear(next.start_date!)}.`);
   return parts.length ? parts.join(' ') : null;
 }

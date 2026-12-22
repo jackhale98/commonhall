@@ -82,6 +82,12 @@ describe('session status', () => {
     expect(line).toBe('The 89 Legislature ended in June 2025. The 90 Legislature begins in January 2027.');
   });
 
+  it('says formal sessions ended when bills still move', () => {
+    expect(sessionStatus([s('194th', '2025-01-01', '2026-07-31')], '2026-12-22', '2026-12-21')).toBe(
+      'The 194th Legislature’s formal sessions ended in July 2026; its latest bill action was December 21, 2026.',
+    );
+  });
+
   it('ignores special sessions when a regular one exists', () => {
     expect(
       sessionStatus(

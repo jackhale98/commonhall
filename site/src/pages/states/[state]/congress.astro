@@ -7,7 +7,7 @@ import Base from '../../../layouts/Base.astro';
 import { loadAreaSpending, loadMembers } from '../../../lib/build-data';
 import { perPerson } from '../../../lib/federal-budget';
 import { formatMoney } from '../../../lib/finance';
-import { STATE_CODES, memberTag, stateName } from '../../../lib/format';
+import { LEGISLATURE_STATES, STATE_CODES, memberTag, stateName } from '../../../lib/format';
 import { href, memberHref } from '../../../lib/paths';
 
 export function getStaticPaths() {
@@ -20,6 +20,8 @@ interface Props {
 
 const { code } = Astro.props;
 const name = stateName(code);
+// Territories have no Legislature page.
+const hasLegislature = LEGISLATURE_STATES.includes(code);
 const members = [...(await loadMembers()).values()].filter((m) => m.current && m.state === code);
 const senators = members.filter((m) => m.chamber === 'senate').sort((a, b) => a.name.localeCompare(b.name));
 const house = members.filter((m) => m.chamber === 'house').sort((a, b) => (a.district ?? 0) - (b.district ?? 0));
@@ -143,9 +145,13 @@ const each = statewide ? perPerson(awards, statewide.population) : null;
     </section>
   )}
   <p class="small muted tab-note">
-    These are {name}’s members of the U.S. Congress in Washington; state lawmakers are on the{' '}
-    <a href={href(`states/${code.toLowerCase()}/legislature/`)}>Legislature</a> tab. See how they vote on{' '}
-    <a href={href(`members/?state=${code}`)}>Members</a>.
+    These are {name}’s members of the U.S. Congress in Washington
+    {hasLegislature ? (
+      <>
+        ; state lawmakers are on the <a href={href(`states/${code.toLowerCase()}/legislature/`)}>Legislature</a> tab
+      </>
+    ) : null}
+    . See how they vote on <a href={href(`members/?state=${code}`)}>Members</a>.
   </p>
 </Base>
 

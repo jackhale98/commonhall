@@ -138,8 +138,8 @@ const initial: Bill[] = (DEMO ? bills : moving)
     margin-top: 0;
   }
   /* Label, bar and count on one line, even on phones. */
-  .glance :global(.barlist li),
-  .glance :global(.pipeline-row) {
+  .glance :global(.barlist),
+  .glance :global(.pipeline) {
     grid-template-columns: minmax(6rem, 9rem) 1fr auto;
   }
   .glance :global(.barlist-track),
@@ -158,10 +158,10 @@ const initial: Bill[] = (DEMO ? bills : moving)
     .glance {
       gap: var(--space-3);
     }
-    .glance :global(.barlist li),
-    .glance :global(.pipeline-row) {
+    .glance :global(.barlist),
+    .glance :global(.pipeline) {
       grid-template-columns: minmax(0, 1.8fr) minmax(2.5rem, 1fr) auto;
-      gap: var(--space-2);
+      column-gap: var(--space-2);
     }
   }
 </style>

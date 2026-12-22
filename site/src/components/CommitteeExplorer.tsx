@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { KIND_LABEL, KINDS, type MeetingKind } from '../lib/meetings';
 import { href } from '../lib/paths';
 import MeetingItem, { type MeetingRow } from './MeetingItem';
@@ -32,7 +32,7 @@ const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,
 export default function CommitteeExplorer({
   committees,
   meetings,
-  now,
+  now: builtAt,
   initialWhen = 'upcoming',
 }: {
   committees: CommitteeCard[];
@@ -41,6 +41,9 @@ export default function CommitteeExplorer({
   /** Opening view: "Coming up" when anything is scheduled, else the last 30 days or the whole Congress. */
   initialWhen?: When;
 }) {
+  // The build's time until the page runs, then the reader's: hearings already held leave "Coming up".
+  const [now, setNow] = useState(builtAt);
+  useEffect(() => setNow(new Date().toISOString()), []);
   const [q, setQ] = useState('');
   const [chamber, setChamber] = useState('');
   const [committee, setCommittee] = useState('');
