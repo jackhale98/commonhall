@@ -32,7 +32,12 @@ function url(path: string, params: Params = {}): string {
 async function check(response: Response): Promise<Response> {
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw new RestError(response.status, `Supabase ${response.status}: ${text.slice(0, 200)}`);
+    // Name the table or function: a failed build is otherwise hard to trace.
+    const source = new URL(response.url || 'http://-/').pathname.split('/rest/v1/')[1];
+    throw new RestError(
+      response.status,
+      `Supabase ${response.status}${source ? ` (${source})` : ''}: ${text.slice(0, 200)}`,
+    );
   }
   return response;
 }

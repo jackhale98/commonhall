@@ -882,6 +882,19 @@ describe('sync-state', () => {
     expect(rows.map((r) => r.id)).toEqual(['ocd-bill/ct-1']);
   });
 
+  // Reading the whole tables instead ran past anon's 3-second limit and failed site builds.
+  it.each([
+    ['bills_prerender', ['bills_prerender_idx', 'bill_actions_reported_idx']],
+    ['state_bills_prerender', ['state_bills_prerender_idx']],
+  ])('finds the bills in %s from their own indexes', async (view, indexes) => {
+    const plan = await sql.begin(async (tx) => {
+      await tx`set local enable_seqscan = off`;
+      return tx.unsafe(`explain select id from public.${view} order by id`);
+    });
+    const text = plan.map((r) => r['QUERY PLAN']).join('\n');
+    for (const index of indexes) expect(text).toContain(index);
+  });
+
   it('finishes a part-loaded state newest-first, stopping at the bills it already has', async () => {
     const api = new FakeOpenStates();
     api.addBills('tx', 100);

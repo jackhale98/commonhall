@@ -2671,3 +2671,14 @@ instant with that day's offset; feed events had used the winter offset all year.
   district never blanks a stored one.
 - **Open States.** Of the 450 requests a day, 75 are kept for address lookups, at most 30 an
   hour, and the bill sync has 375 (amends §23).
+
+## 140. The build's bill lists come from indexes of their own
+
+The deploy of December 22, 2026 failed as the nightly builds of December 18 and 19 had: a
+query ran past the 3 seconds the public role is given. `state_bills_prerender` tested the
+latest action of all 74,000 state bills, and `bills_prerender` every federal bill's
+actions, which is slow whenever the tables are not in memory. Migration 086 keeps the
+qualifying bills in three small partial indexes and looks up discussed and followed ones
+by id. On test data of that size the lists take 2 and 7 milliseconds instead of 78 and 587,
+with the same rows. A view's condition and its index's must match; a test checks that the
+indexes are used. Failed reads now name their table in the build log.

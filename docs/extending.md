@@ -57,7 +57,8 @@ States). For more:
    `FIRST_CLASS_STATES` in `packages/sync/src/state/sync-state.ts`. The detail comes
    in the same requests; the cost is one catch-up request per state every hourly run
    (about 24 a day), and first-class states share half of each round with the rest.
-   Committee votes are not stored. Add the state to `state_bills_prerender` (with what
+   Committee votes are not stored. Add the state to `state_bills_prerender` and, in the
+   same words, to its index `state_bills_prerender_idx` (migration 086; with what
    its passed bills' latest actions say) so its bills that moved get their own pages.
 3. Courts: add the court to `STATE_COURTS` in `packages/sync/src/state/courts.ts`
    and its name to `STATE_COURT_NAMES` in `site/src/lib/state-tabs.ts`.
