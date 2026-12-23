@@ -117,7 +117,7 @@ const subsCount = committees.size - parentsCount;
   description="Every committee of Congress: who sits on it, its hearings and markups, and the bills sent to it."
   section="members"
 >
-  <header class="page-head wash">
+  <header class="page-head">
     <p class="kicker">{congressLabel(CURRENT_CONGRESS)}</p>
     <h1>Committees</h1>
     <p class="lede">
@@ -191,7 +191,7 @@ const subsCount = committees.size - parentsCount;
   }
   .activity-grid {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-6);
     margin-bottom: var(--space-6);
   }
   @media (min-width: 64rem) {

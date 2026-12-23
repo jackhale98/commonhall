@@ -12,8 +12,7 @@ const discussions = await loadDiscussions();
   description="Public discussions on council matters, Massachusetts, Connecticut and federal bills, executive orders and Supreme Court decisions, powered by Pol.is."
   section="discussions"
 >
-  <header class="page-head wash">
-    <p class="kicker">Discussions</p>
+  <header class="page-head">
     <h1>Have your say</h1>
     <p class="lede">
       Each discussion asks one question about a council matter, a bill, an executive order or a Supreme Court decision.
@@ -54,7 +53,7 @@ const discussions = await loadDiscussions();
     padding: 0;
     margin: var(--space-5) 0 var(--space-4);
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-4) var(--space-5);
     grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   }
   .how li {
@@ -62,24 +61,18 @@ const discussions = await loadDiscussions();
     grid-template-columns: auto 1fr;
     column-gap: var(--space-3);
     align-items: start;
-    padding: var(--space-4);
-    border-radius: var(--radius-lg);
-    background: var(--bg-raised);
-    border: 1px solid var(--border);
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--rule);
     color: var(--text-muted);
   }
   .how p {
     margin: 0;
   }
   .how span {
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 50%;
-    background: var(--grad);
-    color: #fff;
-    font-weight: 700;
+    font-family: var(--font-heading);
+    font-size: 1.6rem;
+    line-height: 1.1;
+    color: var(--brand);
   }
   .how strong {
     color: var(--text);

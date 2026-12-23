@@ -51,16 +51,14 @@ const { label, tabs, fill = false } = Astro.props;
     top: var(--header-h, 4rem);
     z-index: 5;
     margin: 0 calc(-1 * var(--space-4)) var(--space-5);
-    padding: var(--space-2) var(--space-4);
-    background: color-mix(in srgb, var(--bg) 92%, transparent);
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
+    padding: 0 var(--space-4);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
   .tabs-scroll {
     position: relative;
     display: flex;
-    gap: var(--space-1);
+    gap: var(--space-5);
     overflow-x: auto;
     scrollbar-width: none;
     --fade-start: 0px;
@@ -84,11 +82,9 @@ const { label, tabs, fill = false } = Astro.props;
   }
   .page-tabs a {
     flex: none;
-    min-height: 2.5rem;
+    min-height: 2.75rem;
     display: inline-flex;
     align-items: center;
-    padding: 0.45rem 0.95rem;
-    border-radius: 999px;
     font-weight: 600;
     font-size: var(--step--1);
     color: var(--text-muted);
@@ -96,11 +92,10 @@ const { label, tabs, fill = false } = Astro.props;
   }
   .page-tabs a:hover {
     color: var(--text);
-    background: var(--bg-raised);
   }
   .page-tabs a[aria-current='page'] {
-    color: var(--brand-strong);
-    background: var(--brand-soft);
+    color: var(--text);
+    box-shadow: inset 0 -3px 0 var(--you);
   }
   .tab-count {
     margin-left: 0.35em;
@@ -113,12 +108,11 @@ const { label, tabs, fill = false } = Astro.props;
       gap: 0;
     }
     .page-tabs-fill a {
-      padding-inline: 0.6rem;
+      padding-inline: 0;
     }
   }
   @media (max-width: 22rem) {
     .page-tabs a {
-      padding-inline: 0.4rem;
       font-size: 0.8rem;
     }
   }

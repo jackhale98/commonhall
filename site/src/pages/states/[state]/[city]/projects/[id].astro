@@ -169,7 +169,7 @@ const where = [p.department, p.area].filter(Boolean).join(' · ');
   }
   .project-grid {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-6);
     margin: var(--space-4) 0;
   }
   @media (min-width: 60rem) {
@@ -186,9 +186,10 @@ const where = [p.department, p.area].filter(Boolean).join(' · ');
     margin: 0 0 var(--space-3);
   }
   .money-big {
+    font-family: var(--font-heading);
     font-size: 1.7rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
+    font-weight: 500;
+    letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
   }
   .money-rows {

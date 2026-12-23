@@ -9,17 +9,14 @@ export default function DiscussionCardView({ discussion: d }: { discussion: Disc
   return (
     <li class="bill-item discussion-card">
       <p class="meta">
-        <span class={`status-chip ${d.status === 'open' ? 'status-open' : ''}`}>
-          {d.status === 'open' ? 'Open' : 'Closed'}
-        </span>{' '}
-        · {jurisdictionLabel(d)}
+        <span class="status-chip">{d.status === 'open' ? 'Open' : 'Closed'}</span> · {jurisdictionLabel(d)}
         {d.closes_at && d.status === 'open' && <> · closes {formatDate(d.closes_at)}</>}
       </p>
       <h3 class="bill-title">
         <a href={discussionHref(d.id)}>{d.title}</a>
       </h3>
       <p class="small">{excerpt}</p>
-      <p class="join">{d.status === 'open' ? 'Add your voice →' : 'See the results →'}</p>
+      <p class="join">{d.status === 'open' ? 'Add your voice' : 'See the results'}</p>
     </li>
   );
 }

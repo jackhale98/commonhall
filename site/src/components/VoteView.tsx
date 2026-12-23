@@ -5,11 +5,12 @@ import { billDisplayTitle, billNumberLabel, formatDateTime, partyLabel, stateNam
 import { savedDistricts, type SavedDistricts } from '../lib/auth';
 import { billHref } from '../lib/paths';
 import { select } from '../lib/rest';
-import { voteAbout } from '../lib/votes';
+import { thresholdNote, voteAbout } from '../lib/votes';
 import type { Member } from '../lib/types';
 import { voteSegments } from '../lib/charts';
 import MemberChip from './MemberChip';
 import StackedBar from './viz/StackedBar';
+import VoteSeats, { SeatKey } from './viz/VoteSeats';
 import Loader from './Loader';
 
 export interface Vote {
@@ -136,6 +137,15 @@ export default function VoteView({ initial }: Props) {
           (vote.chamber === 'senate' || r.member?.district === mine.congressional_district),
       )
     : [];
+  // Their seats in the chart: each position's members by state, then name.
+  const yourSeats = yours.map((r) => ({
+    position: r.position,
+    index: rows
+      .filter((x) => x.position === r.position)
+      .sort((a, b) => `${a.member?.state} ${a.member?.name}`.localeCompare(`${b.member?.state} ${b.member?.name}`))
+      .indexOf(r),
+  }));
+  const needed = thresholdNote(vote.majority_requirement);
   const filtered = rows
     .filter((r) => !stateFilter || r.member?.state === stateFilter)
     .sort((a, b) => (a.member?.name ?? a.member_id).localeCompare(b.member?.name ?? b.member_id));
@@ -150,7 +160,6 @@ export default function VoteView({ initial }: Props) {
       {vote.title && vote.title !== subject && <p class="official-title">{vote.title}</p>}
       <p class="meta cluster small">
         {vote.date && <span>{formatDateTime(vote.date)}</span>}
-        {vote.majority_requirement && <span>{vote.majority_requirement} majority required</span>}
         {vote.amendment && <span>{vote.amendment}</span>}
       </p>
       {bill && (
@@ -162,13 +171,22 @@ export default function VoteView({ initial }: Props) {
         </p>
       )}
 
-      <div class="latest-action">
-        <h2 class="h-small">Result</h2>
-        <p>
-          <strong>{vote.result ?? 'Unknown'}</strong> · {vote.yea_total} yea, {vote.nay_total} nay
-          {vote.present_total > 0 && `, ${vote.present_total} present`}, {vote.not_voting_total} not voting
-        </p>
-        <StackedBar segments={voteSegments(vote)} legend />
+      <div class="vote-result">
+        <VoteSeats vote={vote} label={`${chamber} roll call ${vote.roll_number}`} yours={yourSeats} />
+        <div>
+          <h2 class="vote-outcome">{vote.result ?? 'Result unknown'}</h2>
+          <p class="vote-count">
+            <strong>{vote.yea_total}</strong> yea, <strong>{vote.nay_total}</strong> nay
+            {vote.present_total > 0 && (
+              <>
+                , <strong>{vote.present_total}</strong> present
+              </>
+            )}
+            , <strong>{vote.not_voting_total}</strong> not voting
+          </p>
+          {needed && <p class="muted">{needed.charAt(0).toUpperCase() + needed.slice(1)}.</p>}
+          <SeatKey vote={vote} yours={yourSeats.length > 0 && 'Your members'} />
+        </div>
       </div>
 
       {yours.length > 0 && (
@@ -189,8 +207,7 @@ export default function VoteView({ initial }: Props) {
       )}
 
       <h2>By party</h2>
-      {/* Party names without party colours: the bars' green and red mean yea and nay here. */}
-      <p class="small muted">Green is yea, red is nay, gold is present, grey did not vote.</p>
+      <p class="small muted">Solid is yea, open is nay, pale did not vote.</p>
       <div class="party-bars">
         {byParty.map(([party, t]) => (
           <div class="party-bar">

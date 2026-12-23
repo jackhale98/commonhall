@@ -31,13 +31,13 @@ const senate = chamberGroups(all.values(), 'senate');
   description={`Find any of the ${counts.senate} senators and ${counts.house} representatives in the ${congressLabel(CURRENT_CONGRESS)} by name, state, district or address.`}
   section="members"
 >
-  <header class="page-head wash members-head">
+  <header class="page-head members-head">
     <div>
       <p class="kicker">{congressLabel(CURRENT_CONGRESS)}</p>
       <h1>Members of Congress</h1>
       <p class="lede">Find anyone by name, state or district, then see how they vote and what they sponsor.</p>
     </div>
-    <div class="panel chambers">
+    <div class="chambers">
       <Hemicycle title="House" groups={house} />
       <Hemicycle title="Senate" groups={senate} />
     </div>
@@ -278,7 +278,7 @@ const senate = chamberGroups(all.values(), 'senate');
       );
       const link = document.createElement('a');
       link.href = stateHref(state);
-      link.textContent = `More on ${stateName(state)} →`;
+      link.textContent = `More on ${stateName(state)}`;
       stateLine.append(link);
     }
     stateLine.hidden = !state;
@@ -390,7 +390,7 @@ const senate = chamberGroups(all.values(), 'senate');
     margin-inline: calc(-1 * var(--space-2));
     padding: var(--space-2);
     background: var(--bg);
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    border-radius: 0 0 var(--radius) var(--radius);
   }
   .member-search .explorer-filters select {
     min-width: 0;

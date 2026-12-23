@@ -11,6 +11,8 @@ export default function StatusTracker({ billType, status }: Props) {
   const steps = statusSteps(billType);
   const current = statusStepIndex(billType, status);
   const vetoed = status === 'vetoed';
+  // Law, or a resolution agreed to: every seat is filled, none is "now".
+  const finished = status === 'law' || status === 'agreed';
   return (
     <div class="tracker">
       <p class="tracker-label">
@@ -18,12 +20,10 @@ export default function StatusTracker({ billType, status }: Props) {
       </p>
       <ol class="tracker-steps" aria-label="Progress through Congress">
         {steps.map((step, i) => {
-          const state = i < current ? 'done' : i === current ? 'current' : 'todo';
+          const state = i < current || finished ? 'done' : i === current ? 'current' : 'todo';
           return (
             <li class={`step step-${state}`} aria-current={i === current ? 'step' : undefined}>
-              <span class="step-dot" aria-hidden="true">
-                {i <= current ? '✓' : ''}
-              </span>
+              <span class="step-dot" aria-hidden="true" />
               <span class="step-name">
                 {step.label}
                 {i === current && vetoed ? ' (vetoed)' : ''}

@@ -13,9 +13,9 @@ const { finance: f, memberName } = Astro.props;
 const n = (v: number | string | null) => (v === null ? 0 : Number(v));
 const sources = [
   { label: 'Small donors (under $200)', value: n(f.individual_small), tone: 'fill-brand' },
-  { label: 'Larger individual donations', value: n(f.individual_large), tone: 'fill-sky' },
-  { label: 'PACs', value: n(f.pacs), tone: 'fill-present' },
-  { label: 'Party committees', value: n(f.party), tone: 'fill-ok' },
+  { label: 'Larger individual donations', value: n(f.individual_large), tone: 'fill-data-2' },
+  { label: 'PACs', value: n(f.pacs), tone: 'fill-data-3' },
+  { label: 'Party committees', value: n(f.party), tone: 'fill-data-4' },
   { label: 'Candidate’s own money', value: n(f.self_funding), tone: 'fill-nv' },
   { label: 'Transfers from other campaign committees', value: n(f.transfers), tone: 'fill-muted' },
 ].filter((s) => s.value > 0);
@@ -99,7 +99,7 @@ const fecUrl = `https://www.fec.gov/data/candidate/${f.candidate_id}/`;
         {sizes.length > 0 && (
           <div class="panel money-block">
             <h3 class="h-small">Donation sizes</h3>
-            <BarList items={sizes} label="Individual contributions by size" tone="fill-brand" prefix="$" />
+            <BarList items={sizes} label="Individual contributions by size" prefix="$" />
           </div>
         )}
         {inState + outState > 0 && (
@@ -108,7 +108,7 @@ const fecUrl = `https://www.fec.gov/data/candidate/${f.candidate_id}/`;
             <StackedBar
               segments={[
                 { label: 'In state', value: Math.round(inState), tone: 'fill-brand' },
-                { label: 'Out of state', value: Math.round(outState), tone: 'fill-sky' },
+                { label: 'Out of state', value: Math.round(outState), tone: 'fill-data-2' },
               ]}
               legend
               prefix="$"
@@ -123,7 +123,7 @@ const fecUrl = `https://www.fec.gov/data/candidate/${f.candidate_id}/`;
               Personal donations from people who work for each organisation. Companies cannot give to candidates
               directly.
             </p>
-            <BarList items={employers} label="Individual donations grouped by employer" tone="fill-sky" prefix="$" />
+            <BarList items={employers} label="Individual donations grouped by employer" prefix="$" />
           </div>
         )}
         {pacs.length > 0 && (

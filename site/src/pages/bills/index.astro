@@ -1,4 +1,5 @@
 ---
+import CongressNote from '../../components/CongressNote.astro';
 import DataFreshness from '../../components/DataFreshness.astro';
 import { SOURCES } from '../../lib/freshness';
 import BillExplorer, { MOVING } from '../../components/BillExplorer';
@@ -56,7 +57,7 @@ const initial: Bill[] = (DEMO ? bills : moving)
 ---
 
 <Base title="Bills" description={`Search and filter bills in the ${congressLabel(CURRENT_CONGRESS)}.`} section="bills">
-  <header class="page-head wash">
+  <header class="page-head">
     <p class="kicker">{congressLabel(CURRENT_CONGRESS)}</p>
     <h1>Bills</h1>
     <p class="lede">
@@ -64,6 +65,7 @@ const initial: Bill[] = (DEMO ? bills : moving)
       on, follow anything, and see where it stands.
     </p>
   </header>
+  <CongressNote />
   <DataFreshness {...SOURCES.bills} coverage={`bills:${CURRENT_CONGRESS}`} />
   <FollowedItems client:idle kind={{ type: 'bill' }} title="Bills you follow" />
   {bills.length > 0 && (
@@ -131,7 +133,7 @@ const initial: Bill[] = (DEMO ? bills : moving)
 <style>
   .glance {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-7);
     margin: 0 0 var(--space-5);
   }
   .glance .h-small {

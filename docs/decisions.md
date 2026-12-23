@@ -213,7 +213,7 @@ House member from our `members` table → state legislators from Open States
 numbers in `state_legislators`. Legislators returned by `people.geo` are upserted
 so they can be followed. Addresses are never stored or logged server-side;
 `people.geo` results are cached by coordinates rounded to about 100 m for 30
-days, and uncached Open States lookups are capped at 120 per hour. A signed-in
+days, and uncached Open States lookups are capped at 120 per hour (30 since #139). A signed-in
 user can save the matched address and districts to `profiles`; the account page
 then lists their representatives from our own tables without calling any API.
 
@@ -2622,3 +2622,52 @@ stands and can go on to other bulky tables if the size alarm returns.
   because it skipped every step: the Cloudflare secrets were not in GitHub. The Worker
   didn't exist and the database had no tables. The workflow now fails without its
   secrets, except on a fork.
+
+## 137. The look: seats in a hall
+
+The site had grown five visual layers on top of each other and looked like many others:
+tinted cards everywhere, gradients, pills, capital-letter labels above each heading,
+Inter. The new look has one idea, taken from the logo: a vote is a hall of seats.
+
+- **Seats.** A solid seat is yea, an open one nay, a small one absent. This is the same on
+  the home page, in vote lists, on vote pages and in a bill's progress. It needs no colour,
+  so it reads the same to colour-blind visitors and in print, and yea never looks like
+  "good".
+- **Amber means here or you**: your representatives' seats, the page you are on, where a bill
+  stands, unread counts. It is not used for decoration.
+- **Rules, not cards.** Thin lines separate things. A tinted panel is for a notice or
+  something to act on. Corners are 3px; there are no gradient fills, glows or lift on hover.
+- **Type.** Besley for headings and large figures, Public Sans for the rest. Both are
+  self-hosted under the SIL Open Font License, so nothing is requested from a third party.
+- **Party colours are only for party.** Other charts use green, then plum, then ochre, then
+  blue (`--data-1` to `--data-4`), checked for contrast and colour-blind separation in both
+  themes.
+- **One layer of CSS.** `global.css` holds the tokens and shared pieces once; the older
+  layers and their unused tokens are gone.
+
+## 138. Dates are Eastern
+
+Dates shown to readers are Eastern, and a value stored without a time is shown as written.
+An evening vote had shown the next day's date to some and in the static pages. Discussions
+open at the start and close at the end of an Eastern calendar day; migration 085 repairs
+the ones already saved. `easternInstant` in `packages/sync` turns an Eastern time into an
+instant with that day's offset; feed events had used the winter offset all year.
+
+## 139. City syncs fail in parts, and items keep their identity
+
+- **Parts.** Each part of a city's sync (council, agendas, budget and so on) runs on its
+  own. One that fails is reported and the job ends as failed, but the others still load.
+- **Agenda items.** Worcester's and Middletown's were numbered by their place on the agenda,
+  so a revised agenda moved follows and discussions to another item. Items are matched to
+  the stored ones by citation, then by type and wording. One taken off the agenda is kept
+  and marked "Off the agenda" if anyone follows, discusses or asked to discuss it. An agenda
+  that comes back with under half of its items drops nothing.
+- **Capital projects** that leave a city's plan are kept, with `left_plan_on`, if they have
+  a discussion or a request for one.
+- **January.** Cambridge and Worcester also read last year's archive in January and February.
+- **State sessions** count from their start date (amends §132), so a state keeps its bills
+  until the next session begins. A state that has already moved ahead stays there.
+- **Legislators.** The weekly people load decides who a legislator is. A missing party or
+  district never blanks a stored one.
+- **Open States.** Of the 450 requests a day, 75 are kept for address lookups, at most 30 an
+  hour, and the bill sync has 375 (amends §23).

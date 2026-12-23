@@ -363,7 +363,7 @@ export default function FeedView({ compact = false }: Props) {
                   )}
                   {voteBill && (
                     <p class="feed-sub">
-                      <a href={billHref(voteBill.congress, voteBill.type, voteBill.number)}>See the bill →</a>
+                      <a href={billHref(voteBill.congress, voteBill.type, voteBill.number)}>See the bill</a>
                     </p>
                   )}
                 </div>

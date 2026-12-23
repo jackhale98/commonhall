@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { seatLayout } from '../components/viz/Hemicycle';
-import { chamberGroups, pipeline, spreadLabels, statusProgress } from './charts';
+import { chamberGroups, pipeline, spreadLabels } from './charts';
 
 describe('charts', () => {
   it('nudges overlapping labels apart, keeping all of them in order', () => {
     expect(spreadLabels([10, 50], 8, 100)).toEqual([10, 50]);
     expect(spreadLabels([42, 40, 41], 8, 100)).toEqual([56, 40, 48]);
     expect(spreadLabels([99, 97], 8, 100)).toEqual([100, 92]);
-  });
-
-  it('lays out exactly one seat per member', () => {
-    for (const n of [9, 40, 100, 160, 435]) expect(seatLayout(n).seats).toHaveLength(n);
   });
 
   it('counts voting seats by party with vacancies, leaving out delegates', () => {
@@ -40,7 +35,5 @@ describe('charts', () => {
       'Passed one chamber': 2,
       'Became law': 1,
     });
-    expect(statusProgress('law')).toBe(1);
-    expect(statusProgress('introduced')).toBeLessThan(statusProgress('passed_house'));
   });
 });

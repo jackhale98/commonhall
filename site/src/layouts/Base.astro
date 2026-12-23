@@ -1,10 +1,10 @@
 ---
 import { formatDateTime } from '../lib/format';
 import { RES_PUBLICA_URL } from '../lib/respublica';
-import '@fontsource-variable/inter/wght.css';
-import '@fontsource-variable/bricolage-grotesque/wght.css';
-import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
-import bricolageLatin from '@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2?url';
+import '@fontsource-variable/public-sans/wght.css';
+import '@fontsource-variable/besley/wght.css';
+import bodyFont from '@fontsource-variable/public-sans/files/public-sans-latin-wght-normal.woff2?url';
+import headingFont from '@fontsource-variable/besley/files/besley-latin-wght-normal.woff2?url';
 import '../styles/global.css';
 import SearchPalette from '../components/SearchPalette';
 import { DEMO, POLIS_SITE_ID, SITE_NAME } from '../lib/config';
@@ -92,8 +92,8 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f6f6fb" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b0c14" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d1613" media="(prefers-color-scheme: dark)" />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
@@ -101,8 +101,8 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     <link rel="icon" href={href('favicon.svg')} type="image/svg+xml" />
     <link rel="apple-touch-icon" href={href('apple-touch-icon.png')} />
     <link rel="manifest" href={href('site.webmanifest')} />
-    <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={bricolageLatin} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={bodyFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={headingFont} as="font" type="font/woff2" crossorigin />
     <script is:inline src={href('js/head.js')}></script>
     <slot name="head" />
   </head>
@@ -395,9 +395,7 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     position: sticky;
     top: 0;
     z-index: 20;
-    background: var(--header-bg);
-    -webkit-backdrop-filter: saturate(180%) blur(14px);
-    backdrop-filter: saturate(180%) blur(14px);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
   .header-inner {
@@ -412,8 +410,8 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     align-items: center;
     gap: 0.6rem;
     font-family: var(--font-heading);
-    font-weight: 750;
-    font-size: 1.15rem;
+    font-weight: 620;
+    font-size: 1.3rem;
     letter-spacing: -0.02em;
     color: var(--text);
     text-decoration: none;
@@ -428,7 +426,7 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     fill: var(--brand);
   }
   .brand-you {
-    fill: var(--highlight);
+    fill: var(--you);
   }
   .site-menu {
     flex: 1;
@@ -446,25 +444,20 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   .nav-list a {
     display: inline-flex;
     align-items: center;
-    min-height: 40px;
+    min-height: 64px;
     padding: 0 0.75rem;
     white-space: nowrap;
-    border-radius: 999px;
     color: var(--text-muted);
     font-weight: 560;
     text-decoration: none;
-    transition:
-      background 0.15s ease,
-      color 0.15s ease;
   }
   .nav-list a:hover {
     color: var(--text);
-    background: var(--bg-subtle);
   }
   .nav-list a[aria-current='page'],
   .nav-group-button.is-current {
-    color: var(--brand-strong);
-    background: var(--brand-soft);
+    color: var(--text);
+    box-shadow: inset 0 -3px 0 var(--you);
   }
   .nav-group {
     position: relative;
@@ -476,10 +469,10 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    min-height: 40px;
+    min-height: 64px;
     padding: 0 0.75rem;
     border: 0;
-    border-radius: 999px;
+    border-radius: 0;
     background: none;
     color: var(--text-muted);
     font: inherit;
@@ -489,7 +482,6 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   }
   .nav-group-button:hover {
     color: var(--text);
-    background: var(--bg-subtle);
   }
   .nav-group-button svg {
     transition: transform 0.15s ease;
@@ -499,7 +491,7 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   }
   .nav-pop {
     position: absolute;
-    top: calc(100% + 6px);
+    top: calc(100% - 1px);
     left: 0;
     z-index: 30;
     min-width: 12rem;
@@ -508,13 +500,19 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     padding: var(--space-2);
     background: var(--bg-raised);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: 0 18px 30px rgb(18 19 31 / 14%);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-pop);
   }
   .nav-pop a {
     display: flex;
     width: 100%;
-    border-radius: 10px;
+    min-height: 40px;
+  }
+  .nav-pop a:hover {
+    background: var(--bg-subtle);
+  }
+  .nav-pop a[aria-current='page'] {
+    box-shadow: inset 3px 0 0 var(--you);
   }
   /* Without scripts the menus open on keyboard focus; with them, on click. */
   html:not(.js) .nav-group:not(:focus-within) .nav-pop,
@@ -537,17 +535,15 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     align-items: center;
     justify-content: center;
     width: 42px;
-    height: 42px;
-    border-radius: 999px;
+    height: 64px;
     color: var(--text-muted);
   }
   .icon-link:hover {
     color: var(--text);
-    background: var(--bg-subtle);
   }
   .icon-link[aria-current='page'] {
-    color: var(--brand-strong);
-    background: var(--brand-soft);
+    color: var(--text);
+    box-shadow: inset 0 -3px 0 var(--you);
   }
   .icon-link .badge {
     position: absolute;
@@ -575,8 +571,6 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       display: inline-flex;
       width: 44px;
       padding: 0;
-      border-radius: 12px;
-      background: var(--bg-raised);
       border-color: var(--border);
     }
     .menu-icon,
@@ -586,7 +580,6 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       display: block;
       width: 18px;
       height: 2px;
-      border-radius: 2px;
       background: currentColor;
       transition:
         transform 0.2s ease,
@@ -625,7 +618,7 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       background: var(--bg-raised);
       border-bottom: 1px solid var(--border);
       padding: var(--space-3) var(--space-4) var(--space-4);
-      box-shadow: 0 18px 30px rgb(18 19 31 / 12%);
+      box-shadow: var(--shadow-pop);
       max-height: calc(100dvh - 64px);
       overflow-y: auto;
       overscroll-behavior: contain;
@@ -640,7 +633,6 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       width: 100%;
       min-height: 48px;
       font-size: var(--step-1);
-      border-radius: 12px;
     }
     /* Phones get their own menu (.phone-nav): headings over one link per row. */
     .wide-nav {
@@ -667,10 +659,9 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       margin: 0 0 var(--space-1);
       padding-left: 0.75rem;
       font-family: var(--font-sans);
-      font-size: 0.82rem;
-      font-weight: 750;
-      letter-spacing: 0.07em;
-      text-transform: uppercase;
+      font-size: var(--step--1);
+      font-weight: 600;
+      letter-spacing: 0;
       color: var(--text-muted);
     }
     .phone-nav ul {
@@ -683,7 +674,6 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       align-items: center;
       min-height: 44px;
       padding: 0 0.75rem;
-      border-radius: 12px;
       color: var(--text);
       font-weight: 560;
       text-decoration: none;
@@ -692,8 +682,8 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
       background: var(--bg-subtle);
     }
     .phone-nav a[aria-current='page'] {
-      color: var(--brand-strong);
-      background: var(--brand-soft);
+      font-weight: 650;
+      box-shadow: inset 3px 0 0 var(--you);
     }
   }
   main {
@@ -705,15 +695,14 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   /* A section's pages as a row of tabs under the header (Congress; States & local as a trail). */
   .subnav {
     border-bottom: 1px solid var(--border);
-    background: var(--bg-raised);
+    background: var(--bg);
   }
   .subnav ul {
     display: flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: var(--space-5);
     list-style: none;
     margin: 0 auto;
-    padding-block: var(--space-2);
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -727,17 +716,18 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   .nav-child a {
     padding-left: 1.6rem;
   }
+  .subnav.is-trail ul {
+    gap: var(--space-3);
+  }
   .subnav.is-trail li + li::before {
     content: '›';
-    margin-right: var(--space-1);
+    margin-right: var(--space-3);
     color: var(--text-muted);
   }
   .subnav a {
     display: inline-flex;
     align-items: center;
-    min-height: 36px;
-    padding: 0 0.8rem;
-    border-radius: 999px;
+    min-height: 44px;
     color: var(--text-muted);
     font-size: var(--step--1);
     font-weight: 600;
@@ -745,15 +735,14 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   }
   .subnav a:hover {
     color: var(--text);
-    background: var(--bg-subtle);
   }
   .subnav a[aria-current='page'] {
-    color: var(--brand-strong);
-    background: var(--brand-soft);
+    color: var(--text);
+    box-shadow: inset 0 -3px 0 var(--you);
   }
   .demo-banner {
     border-bottom: 1px solid var(--border);
-    background: var(--bg-raised);
+    background: var(--bg-subtle);
     font-size: var(--step--1);
   }
   .demo-banner summary {
@@ -770,14 +759,8 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     display: none;
   }
   .demo-pill {
-    font-weight: 700;
-    font-size: 0.72rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    padding: 0.1rem 0.55rem;
-    border-radius: 999px;
-    color: var(--highlight-strong);
-    background: var(--highlight-soft);
+    font-weight: 650;
+    color: var(--text);
   }
   .demo-text-short {
     display: none;
@@ -807,8 +790,7 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   }
   .site-footer {
     margin-top: var(--space-7);
-    border-top: 1px solid var(--border);
-    background: var(--bg-raised);
+    border-top: 3px solid var(--rule);
     padding-block: var(--space-7) var(--space-6);
     font-size: var(--step--1);
   }
@@ -834,8 +816,8 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
     cursor: pointer;
     font: inherit;
     font-family: var(--font-heading);
-    font-weight: 750;
-    font-size: 1.15rem;
+    font-weight: 620;
+    font-size: 1.3rem;
   }
   .brand-egg:hover {
     background: none;
@@ -870,9 +852,9 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   }
   .footer-col h2 {
     font-family: var(--font-sans);
-    font-size: 0.75rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: var(--step--1);
+    font-weight: 600;
+    letter-spacing: 0;
     color: var(--text-muted);
     margin: 0 0 var(--space-3);
   }
@@ -922,7 +904,6 @@ const BUILT_AT = formatDateTime(new Date().toISOString());
   }
   .theme-toggle {
     min-height: 40px;
-    border-radius: 999px;
     font-size: var(--step--1);
     gap: var(--space-2);
   }

@@ -163,7 +163,7 @@ const cityPages = new Map(CITY_LIST.filter((c) => c.state === code).map((c) => [
         <BarList
           items={bars(cabinets, 8, group.rest)}
           label={`${Amount} budget ${group.title.toLowerCase()}, ${fy(year)}`}
-          tone="fill-sky"
+
           format={formatMoney}
         />
         {group.note && <p class="small muted">{group.note}</p>}
@@ -307,7 +307,7 @@ const cityPages = new Map(CITY_LIST.filter((c) => c.state === code).map((c) => [
   }
   .budget-charts {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-6);
     margin-bottom: var(--space-5);
   }
   @media (min-width: 60rem) {

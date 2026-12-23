@@ -168,9 +168,7 @@ const SOCIAL_LABELS: Record<string, string> = {
               value={Math.round((stats.votes_cast / stats.total_votes) * 1000) / 10}
               label={`Roll calls voted in (${stats.votes_cast} of ${stats.total_votes})`}
             />
-            {partyRate !== null && (
-              <Ring value={partyRate} label="Votes with own party’s majority" tone="stroke-highlight" />
-            )}
+            {partyRate !== null && <Ring value={partyRate} label="Votes with own party’s majority" />}
           </div>
         )}
         <p class="small muted">{congressLabel(CURRENT_CONGRESS)}.</p>
@@ -349,7 +347,7 @@ const SOCIAL_LABELS: Record<string, string> = {
   .member-side {
     align-self: start;
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-6);
   }
   .committee-seats ul {
     margin: var(--space-1) 0 0 var(--space-3);

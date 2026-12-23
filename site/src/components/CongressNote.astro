@@ -1,0 +1,11 @@
+---
+import { CURRENT_CONGRESS, UPCOMING_CONGRESS } from '../lib/build-data';
+import { congressLabel } from '../lib/format';
+---
+
+{UPCOMING_CONGRESS && (
+  <p class="notice">
+    The {congressLabel(UPCOMING_CONGRESS)} has begun. Until it has more bills and votes to show, these are from the{' '}
+    {congressLabel(CURRENT_CONGRESS)}, whose last bills are still being signed.
+  </p>
+)}

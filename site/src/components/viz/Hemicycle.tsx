@@ -1,3 +1,5 @@
+import { seatLayout } from '../../lib/seats';
+
 export interface SeatGroup {
   label: string;
   seats: number;
@@ -7,33 +9,6 @@ export interface SeatGroup {
 interface Props {
   groups: SeatGroup[];
   title: string;
-}
-
-interface Seat {
-  x: number;
-  y: number;
-  angle: number;
-}
-
-/** Seat positions for a parliament chart: concentric half-rings, seats spread by angle. */
-export function seatLayout(total: number): { seats: Seat[]; radius: number } {
-  if (total <= 0) return { seats: [], radius: 0 };
-  const rows = Math.max(2, Math.round(Math.sqrt(total / 3.5)));
-  const inner = 0.42;
-  const radii = Array.from({ length: rows }, (_, i) => inner + ((1 - inner) * i) / (rows - 1));
-  const sum = radii.reduce((a, b) => a + b, 0);
-  const counts = radii.map((r) => Math.max(1, Math.round((total * r) / sum)));
-  counts[rows - 1]! += total - counts.reduce((a, b) => a + b, 0);
-  const seats: Seat[] = [];
-  radii.forEach((r, i) => {
-    const n = counts[i]!;
-    for (let j = 0; j < n; j++) {
-      const angle = n === 1 ? Math.PI / 2 : Math.PI - (Math.PI * j) / (n - 1);
-      seats.push({ x: Math.cos(angle) * r, y: -Math.sin(angle) * r, angle });
-    }
-  });
-  seats.sort((a, b) => b.angle - a.angle);
-  return { seats, radius: Math.min(0.42 * ((1 - inner) / (rows - 1)), 0.05) };
 }
 
 /** Parliament-style chart of a chamber's seats by party (left to right in the order given). */

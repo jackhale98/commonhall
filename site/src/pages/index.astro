@@ -5,7 +5,8 @@ import DiscussionCard from '../components/DiscussionCard.astro';
 import FeedView from '../components/FeedView';
 import FindMyReps from '../components/FindMyReps';
 import YourArea from '../components/YourArea';
-import StackedBar from '../components/viz/StackedBar';
+import CongressNote from '../components/CongressNote.astro';
+import VoteSeats, { SeatKey } from '../components/viz/VoteSeats';
 import Base from '../layouts/Base.astro';
 import { fiscalYear, fundingYear } from '../lib/appropriations';
 import {
@@ -19,7 +20,6 @@ import {
   loadScotusOutcomeMap,
   loadVotesAbout,
 } from '../lib/build-data';
-import { voteSegments } from '../lib/charts';
 import { outcomeSummary } from '../lib/court';
 import { CITY_LIST } from '../lib/cities';
 import { DEMO } from '../lib/config';
@@ -45,6 +45,12 @@ const recent =
 const laws = bills.filter((b) => b.status === 'law');
 const latestLaw = [...laws].sort((a, b) => (b.latest_action_date ?? '').localeCompare(a.latest_action_date ?? ''))[0];
 const latestVote = votes[0];
+const chamberName = latestVote?.chamber === 'house' ? 'House' : 'Senate';
+const voteTitle =
+  latestVote &&
+  (latestVote.bill || latestVote.subject
+    ? [latestVote.bill, latestVote.subject].filter(Boolean).join(': ')
+    : (latestVote.question ?? 'Roll-call vote'));
 const needed = thresholdNote(latestVote?.majority_requirement);
 const openDiscussions = discussions.filter((d) => d.status === 'open');
 const today = new Date().toISOString().slice(0, 10);
@@ -77,68 +83,55 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
 ---
 
 <Base section="home">
-  <section class="hero wash">
-    <div class="hero-text">
-      <p class="kicker">Free · Nonpartisan · Open source</p>
-      <h1>
-        Your government, <span class="gradient-text">in plain view.</span>
-      </h1>
-      <p class="lede">
-        Follow the bills, votes and people shaping your life, from Congress to City Hall. Then add your voice.
-      </p>
-      <form class="hero-search" role="search" action={href('bills/')} method="get">
-        <label for="home-q" class="visually-hidden">
-          Search bills, people, hearings, executive orders and more
-        </label>
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"></circle>
-          <path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
-        </svg>
-        <input id="home-q" name="q" type="search" autocomplete="off" placeholder="Search everything" />
-        <button type="submit" class="primary">
-          Search
-        </button>
-      </form>
-    </div>
-
-    <div class="this-week" aria-label="Latest">
-      <p class="kicker">Latest</p>
+  <section class="hall">
+    <div class="container hall-inner">
+      <div class="hall-text">
+        <h1>Your government, in plain view</h1>
+        <p class="lede">
+          Follow the bills, votes and people shaping your life, from Congress to City Hall. Then add your voice.
+        </p>
+        <form class="hero-search" role="search" action={href('bills/')} method="get">
+          <label for="home-q" class="visually-hidden">
+            Search bills, people, hearings, executive orders and more
+          </label>
+          <input id="home-q" name="q" type="search" autocomplete="off" placeholder="Bills, people, places" />
+          <button type="submit">Search</button>
+        </form>
+      </div>
       {latestVote && (
-        <a class="pulse-card" href={voteHref(latestVote.id)}>
-          <span class="pulse-label">
-            <span class="dot dot-live" aria-hidden="true" />
-            {latestVote.chamber === 'house' ? 'House' : 'Senate'} vote · {formatDate(latestVote.date)}
+        <a class="hall-vote" href={voteHref(latestVote.id)}>
+          <VoteSeats vote={latestVote} label={`${chamberName} vote, ${formatDate(latestVote.date)}`} gallery />
+          <span class="hall-caption">
+            <span class="small">
+              {chamberName} vote, {formatDate(latestVote.date)}
+            </span>
+            <strong>{voteTitle}</strong>
+            <span class="hall-result">{[latestVote.result, needed].filter(Boolean).join(', ')}</span>
+            <span class="hall-tally">
+              {latestVote.yea_total}–{latestVote.nay_total}
+            </span>
           </span>
-          <strong>
-            {latestVote.bill || latestVote.subject
-              ? [latestVote.bill, latestVote.subject].filter(Boolean).join(': ')
-              : (latestVote.question ?? 'Roll-call vote')}
-          </strong>
-          <span class="pulse-meta">
-            {(latestVote.bill || latestVote.subject) && latestVote.question ? `${latestVote.question} · ` : ''}
-            {[latestVote.result, `${latestVote.yea_total}–${latestVote.nay_total}`, needed].filter(Boolean).join(' · ')}
-          </span>
-          <StackedBar size="sm" segments={voteSegments(latestVote)} />
+          <SeatKey vote={latestVote} yours="You" />
         </a>
       )}
+    </div>
+  </section>
+
+  <section class="also-new" aria-labelledby="also-h">
+    <h2 id="also-h">Also new</h2>
+    <div class="also-grid">
       {ballots.map((b) => (
-        <a class="pulse-card pulse-city" href={ballotHref(b.state)}>
-          <span class="pulse-label">
-            <span class="dot dot-city" aria-hidden="true" />
-            On the ballot · {formatDate(b.date)}
-          </span>
+        <a class="new-item" href={ballotHref(b.state)}>
+          <span class="new-kind">On the ballot, {formatDate(b.date)}</span>
           <strong>
             {stateName(b.state)}: {b.count} statewide {b.count === 1 ? 'question' : 'questions'}
           </strong>
-          <span class="pulse-meta">What a yes and a no vote do, in the state’s own guide →</span>
+          <span class="new-meta">What a yes and a no vote do, in the state’s own guide</span>
         </a>
       ))}
       {fundingOpen && (
-        <a class="pulse-card" href={href('budget/')}>
-          <span class="pulse-label">
-            <span class="dot dot-order" aria-hidden="true" />
-            Federal funding · FY{funding.year}
-          </span>
+        <a class="new-item" href={href('budget/')}>
+          <span class="new-kind">Federal funding, FY{funding.year}</span>
           <strong>
             {funding.activeStopgap
               ? `Funded by a stopgap${funding.activeStopgap.end ? ` through ${formatDate(funding.activeStopgap.end)}` : ''}`
@@ -146,24 +139,20 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
                 ? 'No spending bill or stopgap has become law'
                 : `${funding.enacted} of 12 spending bills are law`}
           </strong>
-          <span class="pulse-meta">
-            {funding.passedHouse} of 12 passed the House · {funding.passedSenate} the Senate →
+          <span class="new-meta">
+            {funding.passedHouse} of 12 passed the House, {funding.passedSenate} the Senate
           </span>
         </a>
       )}
       {latestLaw && (
-        <a class="pulse-card" href={billHref(latestLaw.congress, latestLaw.bill_type, latestLaw.number)}>
-          <span class="pulse-label">
-            <span class="dot dot-law" aria-hidden="true" />
-            Became law · {formatDate(latestLaw.latest_action_date)}
-          </span>
+        <a class="new-item" href={billHref(latestLaw.congress, latestLaw.bill_type, latestLaw.number)}>
+          <span class="new-kind">Became law, {formatDate(latestLaw.latest_action_date)}</span>
           <strong>{latestLaw.short_title ?? latestLaw.title}</strong>
         </a>
       )}
       {recentOrder && (
-        <a class="pulse-card" href={executiveOrderHref(recentOrder.document_number)}>
-          <span class="pulse-label">
-            <span class="dot dot-order" aria-hidden="true" />
+        <a class="new-item" href={executiveOrderHref(recentOrder.document_number)}>
+          <span class="new-kind">
             Executive order{recentOrder.eo_number ? ` ${recentOrder.eo_number}` : ''} ·{' '}
             {formatDate(recentOrder.signing_date)}
           </span>
@@ -171,34 +160,25 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
         </a>
       )}
       {recentCase && (
-        <a class="pulse-card" href={scotusCaseHref(recentCase.cluster_id)}>
-          <span class="pulse-label">
-            <span class="dot dot-court" aria-hidden="true" />
-            Supreme Court · {formatDate(recentCase.date_filed)}
-          </span>
+        <a class="new-item" href={scotusCaseHref(recentCase.cluster_id)}>
+          <span class="new-kind">Supreme Court, {formatDate(recentCase.date_filed)}</span>
           <strong>{recentCase.case_name}</strong>
-          {recentCaseOutcome && (
-            <span class="pulse-meta">{outcomeSummary(recentCase.case_name, recentCaseOutcome)}</span>
-          )}
+          {recentCaseOutcome && <span class="new-meta">{outcomeSummary(recentCase.case_name, recentCaseOutcome)}</span>}
         </a>
       )}
       {nextMeeting && (
-        <a class="pulse-card pulse-city" href={cityHref(nextMeeting.city, 'council/')}>
-          <span class="pulse-label">
-            <span class="dot dot-city" aria-hidden="true" />
-            {nextMeeting.city.council} · {formatDate(nextMeeting.date)}
+        <a class="new-item" href={cityHref(nextMeeting.city, 'council/')}>
+          <span class="new-kind">
+            {nextMeeting.city.council}, {formatDate(nextMeeting.date)}
           </span>
           <strong>Next council meeting{nextMeeting.time ? ` at ${nextMeeting.time}` : ''}</strong>
         </a>
       )}
       {openDiscussions[0] && (
-        <a class="pulse-card pulse-discuss" href={href(`discussions/${openDiscussions[0].id}/`)}>
-          <span class="pulse-label">
-            <span class="dot dot-discuss" aria-hidden="true" />
-            Open discussion
-          </span>
+        <a class="new-item" href={href(`discussions/${openDiscussions[0].id}/`)}>
+          <span class="new-kind">Open discussion</span>
           <strong>{openDiscussions[0].title}</strong>
-          <span class="pulse-meta">Add your voice →</span>
+          <span class="new-meta">Add your voice</span>
         </a>
       )}
     </div>
@@ -224,8 +204,9 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
         All bills
       </a>
     </div>
+    <CongressNote />
     {recent.length > 0 ? (
-      <ul class="card-grid list moving">
+      <ul class="list moving">
         {recent.map((b) => (
           <BillListItem bill={b} />
         ))}
@@ -236,7 +217,6 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
   </section>
   <section class="discuss-band" aria-labelledby="disc-h">
     <div class="discuss-intro">
-      <p class="kicker">Discussions</p>
       <h2 id="disc-h">Have your say, and see where people agree</h2>
       <ol class="steps">
         <li>
@@ -249,8 +229,8 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
           <strong>See</strong> where opinion divides and where it comes together.
         </li>
       </ol>
-      <a class="button large discuss-cta" href={href('discussions/')}>
-        Browse discussions →
+      <a class="button primary" href={href('discussions/')}>
+        Browse discussions
       </a>
     </div>
     {openDiscussions.length > 1 && (
@@ -263,15 +243,14 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
   </section>
   <section class="library-band" aria-labelledby="library-h">
     <div>
-      <p class="kicker">Res Publica, our sister library</p>
       <h2 id="library-h">Read the founding texts behind it all</h2>
       <p>
-        The Constitution, the Federalist Papers and the ratification debate, every passage linked to what it cites and
-        what answers it. Bill pages link the clauses their sponsors cite.
+        Res Publica is our sister library: the Constitution, the Federalist Papers and the ratification debate, every
+        passage linked to what it cites and what answers it. Bill pages link the clauses their sponsors cite.
       </p>
     </div>
     <a class="button" href={RES_PUBLICA_URL} rel="noopener">
-      Open Res Publica →
+      Open Res Publica
     </a>
   </section>
 </Base>
@@ -301,126 +280,190 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
 </script>
 
 <style>
-  .hero {
+  /* The green room: full width, over the page's top padding. */
+  .hall {
+    margin: calc(-1 * var(--space-6)) calc(50% - 50vw) var(--space-7);
+    background: var(--hall);
+    color: var(--hall-text);
+    --focus: var(--you);
+  }
+  .hall-inner {
     display: grid;
     gap: var(--space-6);
-    align-items: start;
-    padding-block: var(--space-5) var(--space-6);
+    padding-block: var(--space-6);
   }
   @media (min-width: 60rem) {
-    .hero {
-      grid-template-columns: 1.25fr 1fr;
-      padding-block: var(--space-7) var(--space-7);
+    .hall-inner {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+      gap: var(--space-7);
+      align-items: center;
+      padding-block: var(--space-7);
     }
   }
-  .hero h1 {
-    font-size: clamp(2.5rem, 1.6rem + 4vw, 4.4rem);
-    letter-spacing: -0.04em;
-    line-height: 1.02;
-    max-width: 13ch;
+  .hall h1 {
     margin-bottom: var(--space-4);
+    font-size: clamp(2.4rem, 1.6rem + 2.6vw, 3.9rem);
+    font-weight: 520;
+    letter-spacing: -0.03em;
+    line-height: 1.04;
   }
   .lede {
-    font-size: clamp(1.1rem, 1rem + 0.4vw, 1.3rem);
-    color: var(--text-muted);
-    max-width: 34rem;
+    max-width: 33rem;
+    color: var(--hall-muted);
+    font-size: clamp(1.05rem, 1rem + 0.3vw, 1.2rem);
   }
   .hero-search {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    max-width: 36rem;
-    margin: var(--space-5) 0 var(--space-4);
-    padding: 6px 6px 6px var(--space-4);
-    background: var(--bg-raised);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    box-shadow: var(--shadow-hover);
-    color: var(--text-muted);
+    max-width: 34rem;
+    margin: var(--space-5) 0 0;
+    border-radius: var(--radius);
+    background: var(--bg);
   }
   .hero-search:focus-within {
-    border-color: var(--brand);
-    box-shadow: 0 0 0 4px var(--brand-soft);
+    outline: 3px solid var(--you);
+    outline-offset: 2px;
   }
   .hero-search input {
     flex: 1;
     min-width: 0;
+    min-height: 56px;
+    padding-inline: var(--space-4);
     border: 0;
-    background: transparent;
-    min-height: 48px;
+    background: none;
     font-size: var(--step-1);
-    padding: 0;
   }
   .hero-search input:focus-visible {
-    box-shadow: none;
+    outline: none;
   }
-  .this-week {
+  .hero-search button {
+    min-height: 56px;
+    padding-inline: var(--space-5);
+    border: 0;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    background: var(--you);
+    color: #12211b;
+    font-weight: 650;
+  }
+  .hall-vote {
     display: grid;
     gap: var(--space-3);
+    color: inherit;
+    text-decoration: none;
+    --seat: var(--hall-text);
+    --seat-room: var(--hall);
+    --seat-absent: var(--hall-line);
   }
-  .this-week .kicker {
-    margin: 0;
+  .hall-vote :global(.vote-seats) {
+    --seat: var(--hall-text);
+    --seat-room: var(--hall);
+    --seat-absent: var(--hall-line);
   }
-  .pulse-card {
+  .hall-vote :global(.seat-key) {
+    color: var(--hall-muted);
+  }
+  .hall-caption {
     display: grid;
-    gap: var(--space-1);
-    padding: var(--space-4) var(--space-5);
-    background: var(--bg-raised);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow);
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.15rem var(--space-5);
+    align-items: end;
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--hall-line);
+    color: var(--hall-muted);
+  }
+  .hall-caption strong {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    color: var(--hall-text);
+    font-size: 1.08rem;
+    font-weight: 620;
+    line-height: 1.35;
+  }
+  .hall-vote:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .hall-tally {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: center;
+    font-family: var(--font-heading);
+    font-size: 2.1rem;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    color: var(--hall-text);
+  }
+  .also-new h2 {
+    margin-top: 0;
+  }
+  .also-grid {
+    display: grid;
+    gap: 0 var(--space-6);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  }
+  .new-item {
+    display: block;
+    padding: var(--space-3) 0 var(--space-5);
+    border-top: 1px solid var(--rule);
     color: var(--text);
     text-decoration: none;
-    transition:
-      transform 0.15s ease,
-      box-shadow 0.15s ease;
   }
-  /* Phones: the four newest items, so your representatives aren't far below. */
-  @media (max-width: 40rem) {
-    .this-week a.pulse-card:nth-of-type(n + 5) {
-      display: none;
-    }
-    /* A returning visitor (districts saved) has read the pitch; get them to their own government sooner. */
-    :global(html[data-area]) .hero .kicker,
-    :global(html[data-area]) .hero .lede {
-      display: none;
-    }
+  .new-item strong {
+    display: block;
+    font-size: 1.06rem;
+    font-weight: 620;
+    line-height: 1.35;
+  }
+  .new-item:hover strong {
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .new-kind,
+  .new-meta {
+    display: block;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+  .new-kind {
+    margin-bottom: var(--space-1);
+  }
+  .new-meta {
+    margin-top: var(--space-1);
   }
   /* Once Your government shows (districts saved), the address form gives way to it. */
   :global(html[data-area]) .reps-pitch {
     display: none;
   }
-  .pulse-card:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-hover);
+  .discuss-band {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+    align-items: start;
+    margin: var(--space-7) calc(50% - 50vw) 0;
+    padding: var(--space-7) max(var(--space-4), calc(50vw - var(--page) / 2 + var(--space-4)));
+    background: var(--bg-subtle);
   }
-  .pulse-card strong {
-    font-family: var(--font-heading);
-    font-size: 1.08rem;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    line-height: 1.3;
+  .discuss-band h2 {
+    margin-top: 0;
   }
-  .pulse-label,
-  .pulse-meta {
-    font-size: var(--step--1);
-    color: var(--text-muted);
+  @media (min-width: 60rem) {
+    .discuss-band {
+      grid-template-columns: 1fr 1.3fr;
+    }
   }
-  .pulse-label {
-    display: flex;
-    align-items: center;
+  .steps {
+    display: grid;
     gap: var(--space-2);
-    font-weight: 600;
+    margin: 0 0 var(--space-5);
+    padding-left: 1.2rem;
   }
   .library-band {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-3) var(--space-6);
     align-items: center;
-    margin-top: var(--space-6);
-    padding: var(--space-5);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--bg-raised);
+    margin-top: var(--space-7);
   }
   @media (min-width: 48rem) {
     .library-band {
@@ -430,88 +473,27 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
   .library-band h2 {
     margin: 0 0 var(--space-2);
   }
-  .library-band p:last-child {
+  .library-band p {
     margin: 0;
     max-width: 60ch;
     color: var(--text-muted);
   }
-  .discuss-band {
-    display: grid;
-    gap: var(--space-5);
-    align-items: start;
-    margin: var(--space-7) calc(-1 * var(--space-4));
-    padding: var(--space-6) var(--space-5);
-    border-radius: 28px;
-    background:
-      radial-gradient(70% 90% at 0% 0%, rgb(123 92 255 / 55%), transparent 70%),
-      radial-gradient(60% 80% at 100% 100%, rgb(31 181 211 / 45%), transparent 70%), #14123a;
-    color: #f3f2ff;
-  }
-  @media (min-width: 60rem) {
-    .discuss-band {
-      grid-template-columns: 1fr 1.3fr;
-      margin-inline: 0;
-      padding: var(--space-7);
-    }
-  }
-  .discuss-band h2 {
-    font-size: clamp(1.8rem, 1.3rem + 2vw, 2.6rem);
-    margin-top: 0;
-    color: #fff;
-  }
-  .discuss-band .kicker {
-    color: #c9c3ff;
-  }
-  .steps {
-    padding-left: 1.2rem;
-    display: grid;
-    gap: var(--space-2);
-    margin: 0 0 var(--space-5);
-    color: #dcd9ff;
-  }
-  .steps strong {
-    color: #fff;
-  }
-  .discuss-cta {
-    background: #fff;
-    color: #2b2380;
-    border: 0;
-  }
-  .discuss-cta:hover {
-    background: #ecebff;
-  }
-  .discuss-list :global(li) {
-    background: rgb(255 255 255 / 8%);
-    border-color: rgb(255 255 255 / 14%);
-    box-shadow: none;
-    color: #f3f2ff;
-  }
-  .discuss-list :global(.bill-title a),
-  .discuss-list :global(.meta) {
-    color: #fff;
-  }
-  .discuss-list :global(.join) {
-    color: #c9c3ff;
-  }
-  .discuss-list :global(.status-chip) {
-    background: rgb(255 255 255 / 16%);
-    color: #fff;
-  }
-  .pulse-discuss {
-    background: var(--grad);
-    border: 0;
-    color: #fff;
-  }
-  .pulse-discuss .pulse-label,
-  .pulse-discuss .pulse-meta {
-    color: rgb(255 255 255 / 85%);
-  }
-  /* Phones: fewer bills and discussions, so the page doesn't scroll forever. */
   @media (max-width: 40rem) {
-    .moving > :global(li:nth-child(n + 4)) {
+    /* The four newest items, so your representatives aren't far below. */
+    .new-item:nth-of-type(n + 5) {
       display: none;
     }
-    .discuss-list :global(li:nth-child(n + 3)) {
+    .new-item {
+      padding-bottom: var(--space-4);
+    }
+    /* A returning visitor (districts saved) has read the pitch; get them to their own government sooner. */
+    :global(html[data-area]) .hall .lede {
+      display: none;
+    }
+    /* Fewer bills and discussions, so the page doesn't scroll forever. */
+    .moving > :global(li:nth-child(n + 4)),
+    .discuss-list :global(li:nth-child(n + 3)),
+    .steps {
       display: none;
     }
     .discuss-list :global(.small) {
@@ -519,9 +501,6 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
       -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
       overflow: hidden;
-    }
-    .steps {
-      display: none;
     }
   }
 </style>

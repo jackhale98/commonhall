@@ -168,7 +168,7 @@ const about = covers.length > 2 ? `${covers.slice(0, -1).join(', ')}, and ${cove
           <BarList
             items={spendingBars}
             label={`Operating budget by ${operating.spendingUnit === 'departments' ? 'department' : 'line'}, ${fy(operating.fiscalYear)}`}
-            tone="fill-sky"
+
             format={formatMoney}
           />
           <p class="small muted">Change on {operating.prevLabel}.</p>
@@ -274,7 +274,7 @@ const about = covers.length > 2 ? `${covers.slice(0, -1).join(', ')}, and ${cove
                   <BarList
                     items={totalsBy('area', size, 'Everything else')}
                     label={`${capital.name} by ${capital.areaLabel.toLowerCase()}`}
-                    tone="fill-sky"
+
                     format={formatMoney}
                   />
                 </section>
@@ -287,7 +287,7 @@ const about = covers.length > 2 ? `${covers.slice(0, -1).join(', ')}, and ${cove
                   <BarList
                     items={capital.planYears}
                     label="Capital plan by year, all departments"
-                    tone="fill-sky"
+
                     format={formatMoney}
                   />
                   <p class="small muted">As printed in the plan, before state and other credits.</p>
@@ -386,7 +386,7 @@ const about = covers.length > 2 ? `${covers.slice(0, -1).join(', ')}, and ${cove
   }
   .budget-charts {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-6);
     margin-bottom: var(--space-5);
   }
   @media (min-width: 60rem) {

@@ -53,8 +53,8 @@ export const NOMINATION_COLUMNS =
 export const NOMINATION_STATUS: Record<NominationStatus, { label: string; tone: string; pending: boolean }> = {
   received: { label: 'Received', tone: 'fill-muted', pending: true },
   in_committee: { label: 'In committee', tone: 'fill-muted', pending: true },
-  reported: { label: 'Reported by committee', tone: 'fill-sky', pending: true },
-  on_calendar: { label: 'Awaiting a floor vote', tone: 'fill-present', pending: true },
+  reported: { label: 'Reported by committee', tone: 'fill-data-2', pending: true },
+  on_calendar: { label: 'Awaiting a floor vote', tone: 'fill-data-3', pending: true },
   floor: { label: 'On the Senate floor', tone: 'fill-brand', pending: true },
   confirmed: { label: 'Confirmed', tone: 'fill-yea', pending: false },
   rejected: { label: 'Rejected', tone: 'fill-nay', pending: false },

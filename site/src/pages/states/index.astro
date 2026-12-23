@@ -39,8 +39,7 @@ const tiles = LEGISLATURE_STATES.map((code) => {
   description={`Congressional delegations, legislators and bills for every state, plus city councils in ${CITY_LIST.map((c) => c.name).join(' and ')}.`}
   section="states"
 >
-  <header class="page-head wash">
-    <p class="kicker">States &amp; local</p>
+  <header class="page-head">
     <h1>Beyond Washington</h1>
     <p class="lede">
       Pick a state for its members of Congress, state legislators and recent state bills, and in some states its
@@ -77,7 +76,7 @@ const tiles = LEGISLATURE_STATES.map((code) => {
     <div class="panel tiles-panel">
       <StateTiles tiles={tiles} label="States, arranged roughly by location" />
       <p class="small muted legend-note">
-        <span class="swatch fill-present"></span> Most detailed coverage (
+        <span class="swatch fill-brand"></span> Most detailed coverage (
         {FEATURED_STATES.map((c) => stateName(c)).join(', ')}). Numbers are House seats. Territories:{' '}
         {territories.map((t, i) => (
           <>
@@ -216,19 +215,18 @@ const tiles = LEGISLATURE_STATES.map((code) => {
   }
   .featured-row {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-5);
     grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
     margin: 0 0 var(--space-5);
   }
   .feature {
     display: grid;
     gap: var(--space-1);
-    border-left: 5px solid var(--highlight);
   }
   .feature-state {
     font-family: var(--font-heading);
     font-size: var(--step-1);
-    font-weight: 700;
+    font-weight: 560;
     color: var(--text);
     text-decoration: none;
   }
@@ -256,8 +254,7 @@ const tiles = LEGISLATURE_STATES.map((code) => {
   .state-jump select {
     width: auto;
     min-height: 40px;
-    border-radius: 999px;
-    padding: 0 2rem 0 0.9rem;
+    padding: 0 2rem 0 0.8rem;
     font-size: var(--step--1);
     font-weight: 560;
   }

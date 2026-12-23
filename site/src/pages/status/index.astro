@@ -46,8 +46,8 @@ const initialCoverage = await rpc<CoverageRow[]>('data_coverage', {}).catch(() =
     gap: 0.15rem;
   }
   :global(.status-mark) {
-    color: var(--ok);
-    font-weight: 700;
+    color: var(--brand);
+    font-weight: 650;
     text-align: center;
   }
   :global(.status-row.is-bad .status-mark),
@@ -56,7 +56,7 @@ const initialCoverage = await rpc<CoverageRow[]>('data_coverage', {}).catch(() =
     font-weight: 600;
   }
   :global(.status-state) {
-    color: var(--ok);
+    color: var(--brand);
     font-size: 0.9rem;
     text-align: right;
     max-width: 14rem;

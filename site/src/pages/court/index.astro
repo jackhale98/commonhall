@@ -55,8 +55,7 @@ const courtNominations = nominations.filter((n) =>
   description="Recent Supreme Court decisions, with links to the opinions and the Court's docket."
   section="court"
 >
-  <header class="page-head wash">
-    <p class="kicker">Judicial branch</p>
+  <header class="page-head">
     <h1>The Supreme Court</h1>
     <p class="lede">
       Every decision the Court has released in the last five terms, newest first, with the full opinions and the Court’s
@@ -120,7 +119,7 @@ const courtNominations = nominations.filter((n) =>
         <aside>
           <div class="panel side-panel">
             <h3 class="h-small">Decisions per term</h3>
-            <BarList items={perTerm} label="Supreme Court decisions per October Term" tone="fill-sky" />
+            <BarList items={perTerm} label="Supreme Court decisions per October Term" />
             <p class="small muted">
               A term starts on the first Monday in October; most decisions come out from spring through June.
             </p>
@@ -183,7 +182,7 @@ const courtNominations = nominations.filter((n) =>
   }
   .court-layout {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5) var(--space-6);
   }
   @media (min-width: 60rem) {
     .court-layout {

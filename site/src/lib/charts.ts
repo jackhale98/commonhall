@@ -61,15 +61,6 @@ const STAGES: { label: string; statuses: string[] }[] = [
   { label: 'Vetoed', statuses: ['vetoed'] },
 ];
 
-/** How far a status has got, 0 (introduced) to 1 (law), for progress meters. */
-export function statusProgress(status: string): number {
-  const order = ['introduced', 'in_committee', 'passed_house', 'passed_senate', 'passed_both', 'to_president', 'law'];
-  if (status === 'agreed' || status === 'law') return 1;
-  if (status === 'vetoed') return 5 / 6;
-  const i = order.indexOf(status);
-  return i < 0 ? 0 : [0.08, 0.2, 0.45, 0.45, 0.7, 0.85, 1][i]!;
-}
-
 /** Bills (not simple resolutions) by stage, each linking to the filtered bill list. */
 export function pipeline(bills: { status: string; bill_type: string }[]): BarItem[] {
   const laws = bills.filter((b) => ['hr', 's', 'hjres', 'sjres'].includes(b.bill_type));
