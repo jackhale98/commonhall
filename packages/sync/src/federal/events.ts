@@ -2,6 +2,7 @@
  * Feed events for federal bills. Written once per upstream change (never per
  * follower) with a dedupe key, so reruns and overlapping windows are harmless.
  */
+import { easternInstant } from '../eastern.ts';
 import { billLabel } from '@civic/congress-client';
 import { insertMany, type AnySql } from '../db.ts';
 import type { ActionRow, BillChange } from './bills.ts';
@@ -28,7 +29,7 @@ export function hash(text: string): string {
 /** Action dates are calendar dates (Eastern); noon UTC keeps them on the right day everywhere. */
 function actionInstant(a: Pick<ActionRow, 'action_date' | 'action_time'>): string {
   if (!a.action_date) return new Date().toISOString();
-  if (a.action_time) return new Date(`${a.action_date}T${a.action_time}-05:00`).toISOString();
+  if (a.action_time) return easternInstant(a.action_date, a.action_time);
   return `${a.action_date}T12:00:00.000Z`;
 }
 

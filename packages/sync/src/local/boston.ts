@@ -23,6 +23,7 @@
  * `syncLegistarCity` with them, a cron schedule and a `private.job_schedule` row, and
  * an entry in the site's city registry (site/src/lib/cities.ts).
  */
+import { easternInstant } from '../eastern.ts';
 import { safeUrl } from '@civic/congress-client';
 import {
   BOSTON_COMMITTEES,
@@ -226,13 +227,7 @@ export function meetingStart(date: string, time: string | null): string | null {
   if (!m) return null;
   let hour = Number(m[1]) % 12;
   if (m[3]!.toUpperCase() === 'PM') hour += 12;
-  // Find the UTC offset New York had on that day at that time.
-  const guess = new Date(`${day}T${String(hour).padStart(2, '0')}:${m[2]}:00Z`);
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'shortOffset' })
-    .formatToParts(guess)
-    .find((p) => p.type === 'timeZoneName')?.value; // e.g. "GMT-4"
-  const offset = Number(/GMT([+-]\d+)/.exec(parts ?? '')?.[1] ?? -5);
-  return new Date(guess.getTime() - offset * 3_600_000).toISOString();
+  return easternInstant(day, `${String(hour).padStart(2, '0')}:${m[2]}`);
 }
 
 async function syncOfficials(
