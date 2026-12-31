@@ -1,8 +1,8 @@
 /**
  * State bills, their histories and roll calls, read from CommonHall's data Worker
  * (workers/data, docs/decisions.md §133 and §147) at build time and by the islands.
- * Everything else about a state (legislators, committees, budgets) is in Supabase
- * (rest.ts).
+ * Everything else about a state (legislators, committees, budgets) is a plain
+ * table (rest.ts).
  */
 import { get, hasDataWorker, rows } from './data-worker';
 import type { StateBill } from './types';

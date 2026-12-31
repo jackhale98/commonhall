@@ -43,7 +43,11 @@ async function liveBills(q: string): Promise<Searchable[]> {
 
 /** State legislators (about 7,500, too many for the instant index), by name. */
 async function liveLegislators(q: string): Promise<Searchable[]> {
-  const name = q.replace(/[^\p{L}\s'.-]/gu, '').trim();
+  // The data Worker takes a pattern of up to 50 bytes.
+  const name = q
+    .replace(/[^\p{L}\s'.-]/gu, '')
+    .trim()
+    .slice(0, 24);
   if (name.length < 3) return [];
   const rows = await select<{
     id: string;

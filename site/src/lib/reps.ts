@@ -53,18 +53,17 @@ export interface Profile extends SavedDistricts {
 }
 
 /** The two senators and the House member for saved districts, senators first. */
-export function federalReps(d: Pick<SavedDistricts, 'state' | 'congressional_district'>): Promise<FederalRep[]> {
-  if (!d.state) return Promise.resolve([]);
-  return select<FederalRep>('members', {
+export async function federalReps(d: Pick<SavedDistricts, 'state' | 'congressional_district'>): Promise<FederalRep[]> {
+  if (!d.state) return [];
+  const all = await select<FederalRep>('members', {
     select: 'bioguide_id,name,party,state,district,chamber,photo_url',
     current: 'eq.true',
     state: `eq.${d.state}`,
-    or:
-      d.congressional_district === null
-        ? '(chamber.eq.senate)'
-        : `(chamber.eq.senate,and(chamber.eq.house,district.eq.${d.congressional_district}))`,
     order: 'chamber.desc,name.asc',
   });
+  return all.filter(
+    (m) => m.chamber === 'senate' || (d.congressional_district !== null && m.district === d.congressional_district),
+  );
 }
 
 /**
@@ -72,8 +71,8 @@ export function federalReps(d: Pick<SavedDistricts, 'state' | 'congressional_dis
  * the whole city (elected at large, or no district map yet: Bristol), so everyone; the
  * same rule as localReps in packages/sync, which answers the address lookup.
  */
-export const councilFilter = (district: number): string | undefined =>
-  district === 0 ? undefined : `(district.eq.${district},seat.eq.At-Large)`;
+export const councilors = <T extends Pick<LocalRep, 'district' | 'seat'>>(all: T[], district: number): T[] =>
+  district === 0 ? all : all.filter((o) => o.district === district || o.seat === 'At-Large');
 
 export async function repsFromProfile(p: Profile): Promise<Result | null> {
   if (!p.state) return null;
@@ -102,9 +101,8 @@ export async function repsFromProfile(p: Profile): Promise<Result | null> {
           select: 'id,name,seat,district,photo_url',
           city: `eq.${p.city}`,
           current: 'eq.true',
-          or: councilFilter(p.council_district),
           order: 'district.asc.nullslast,name.asc',
-        })
+        }).then((all) => councilors(all, p.council_district!))
       : Promise.resolve([]),
   ]);
   return {

@@ -1,7 +1,6 @@
 /**
- * Build-time data, fetched once per build from Supabase (anon key, public read) and the
- * data Worker (bills, roll calls, state bills), and shared by every page through
- * module-level caches.
+ * Build-time data, fetched once per build from the data Worker (public data) and Supabase
+ * (discussions), and shared by every page through module-level caches.
  *
  * With neither configured (a fresh fork, CI on pull requests) everything is
  * empty and the build still succeeds.
@@ -85,7 +84,7 @@ import {
 import { voteAbout } from './votes';
 import { shownCongress } from './congress';
 import { committeeSlug } from '@civic/congress-client/boston-committees';
-import { RestError, inList, rpc, select as restSelect, selectAll as restSelectAll, type Params } from './rest';
+import { inList, rpc, select as restSelect, selectAll as restSelectAll, type Params } from './rest';
 import type { CoverageRow } from './freshness';
 import type { StatusRow } from './status';
 import {
@@ -123,7 +122,7 @@ const DEMO_TABLES: Record<string, Record<string, unknown>[]> = {
   local_matter_sponsors: demo.localMatterSponsors ?? [],
   local_meetings: demo.localMeetings ?? [],
   discussions: demo.discussions ?? [],
-  council_districts: demo.councilDistricts ?? [],
+  council_districts: (demo.councilDistricts ?? []).map((d) => ({ city: 'ma-boston', ...d })),
   member_finance: demo.memberFinance ?? [],
 };
 
@@ -164,23 +163,6 @@ function demoQuery<T>(table: string, params: Params): T[] {
 
 function selectAll<T>(table: string, params: Params = {}): Promise<T[]> {
   return DEMO ? Promise.resolve(demoQuery<T>(table, params)) : restSelectAll<T>(table, params);
-}
-
-/**
- * For tables and columns added after launch: when the migration is not applied yet
- * (PostgREST PGRST205 for a table, 42703 for a column) the read is empty instead
- * of failing the whole build.
- */
-async function selectAllOptional<T>(table: string, params: Params = {}): Promise<T[]> {
-  try {
-    return await selectAll<T>(table, params);
-  } catch (error) {
-    if (error instanceof RestError && /PGRST205|42703/.test(error.message)) {
-      console.warn(`[build-data] ${table} is not in the database yet; skipping it`);
-      return [];
-    }
-    throw error;
-  }
 }
 
 function select<T>(table: string, params: Params = {}): Promise<T[]> {
@@ -430,7 +412,7 @@ export const loadStateLegislators = memo(async () => {
 
 /** Every state's committees (from openstates/people), by state; empty before the first load. */
 export const loadStateCommittees = memo(async () => {
-  const rows = await selectAllOptional<StateCommittee>('state_committees', {
+  const rows = await selectAll<StateCommittee>('state_committees', {
     select: STATE_COMMITTEE_COLUMNS,
     order: 'state.asc,name.asc',
   });
@@ -439,7 +421,7 @@ export const loadStateCommittees = memo(async () => {
 
 /** Governors and other statewide officials, by state (from openstates/people). */
 export const loadStateExecutives = memo(async () => {
-  const rows = await selectAllOptional<StateExecutive>('state_executives', {
+  const rows = await selectAll<StateExecutive>('state_executives', {
     select: 'id,state,name,party,role,photo_url,email,offices,links',
     order: 'state.asc,name.asc',
   });
@@ -454,7 +436,7 @@ export interface StateBudgetInfo {
 }
 
 export const loadStateBudgets = memo(async () => {
-  const rows = await selectAllOptional<StateBudgetInfo>('state_budgets', {
+  const rows = await selectAll<StateBudgetInfo>('state_budgets', {
     select: 'state,newest_year,source_updated_at',
   });
   return new Map(rows.map((r) => [r.state, r]));
@@ -464,7 +446,7 @@ export const loadStateBudgets = memo(async () => {
 export async function loadStateBudgetTotals(state: string): Promise<StateBudgetTotal[]> {
   const info = (await loadStateBudgets()).get(state);
   if (!info) return [];
-  return selectAllOptional<StateBudgetTotal>('state_budget_totals', {
+  return selectAll<StateBudgetTotal>('state_budget_totals', {
     select: 'fiscal_year,cabinet,category,accounts,enacted,supplemental,total_enacted,available,spent',
     state: `eq.${state}`,
     fiscal_year: `gte.${info.newest_year - 1}`,
@@ -481,7 +463,7 @@ export function loadStateBudgetLines(state: string): Promise<StateBudgetLine[]> 
       loadStateBudgets().then((budgets) => {
         const info = budgets.get(state);
         return info
-          ? selectAllOptional<StateBudgetLine>('state_budget_accounts', {
+          ? selectAll<StateBudgetLine>('state_budget_accounts', {
               select:
                 'account,account_name,department,cabinet,category,enacted,supplemental,total_enacted,available,spent,fund',
               state: `eq.${state}`,
@@ -530,7 +512,7 @@ export const loadResPublicaCases = memo(() => fromResPublica('cases', caseIndex)
 
 /** Every town's adopted budgets in a state, newest year first (Connecticut's towns). */
 export const loadTownBudgets = memoByState((state) =>
-  selectAllOptional<TownBudget>('town_budgets', {
+  selectAll<TownBudget>('town_budgets', {
     select: TOWN_BUDGET_COLUMNS,
     state: `eq.${state}`,
     order: 'fiscal_year.desc,town.asc',
@@ -539,7 +521,7 @@ export const loadTownBudgets = memoByState((state) =>
 
 /** The Monthly Treasury Statement's lines held: the newest statement and, mid-year, the last of the year before. */
 export const loadMtsLines = memo(() =>
-  selectAllOptional<MtsLineRow>('federal_mts_lines', {
+  selectAll<MtsLineRow>('federal_mts_lines', {
     select: 'record_date,line,section,level,kind,label,month,fytd,prior_fytd',
     order: 'record_date.desc,line.asc',
   }),
@@ -547,7 +529,7 @@ export const loadMtsLines = memo(() =>
 
 /** Every federal agency's budget for the year under way, largest first. */
 export const loadAgencyBudgets = memo(() =>
-  selectAllOptional<AgencyBudget>('federal_agency_budgets', {
+  selectAll<AgencyBudget>('federal_agency_budgets', {
     select:
       'toptier_code,name,abbreviation,slug,fiscal_year,fiscal_quarter,budget_authority,obligated,outlays,share,justification_url',
     order: 'budget_authority.desc,name.asc',
@@ -556,7 +538,7 @@ export const loadAgencyBudgets = memo(() =>
 
 /** Federal awards by state and congressional district for the newest closed fiscal year. */
 export const loadAreaSpending = memo(() =>
-  selectAllOptional<AreaSpending>('federal_area_spending', { select: AREA_COLUMNS, order: 'area.asc' }),
+  selectAll<AreaSpending>('federal_area_spending', { select: AREA_COLUMNS, order: 'area.asc' }),
 );
 
 export interface StateCourtCase {
@@ -601,7 +583,7 @@ export interface StateExecutiveOrder {
 
 /** State high court decisions (CourtListener), newest first, by state. */
 export const loadStateCourtCases = memo(async () => {
-  const rows = await selectAllOptional<StateCourtCase>('state_court_cases', {
+  const rows = await selectAll<StateCourtCase>('state_court_cases', {
     select:
       'cluster_id,court_id,state,case_name,docket_number,date_filed,citations,url,judges,dissents,concurrences,per_curiam,keywords,opening',
     order: 'state.asc,date_filed.desc,cluster_id.desc',
@@ -609,7 +591,7 @@ export const loadStateCourtCases = memo(async () => {
   // Who wrote separately, read apart so a database without the column still builds the pages.
   const named = new Map(
     (
-      await selectAllOptional<{ cluster_id: number; separate_opinions: SeparateOpinion[] }>('state_court_cases', {
+      await selectAll<{ cluster_id: number; separate_opinions: SeparateOpinion[] }>('state_court_cases', {
         select: 'cluster_id,separate_opinions',
         separate_opinions: 'not.is.null',
       })
@@ -629,7 +611,7 @@ export const loadStateCourtCases = memo(async () => {
 
 /** Governors' executive orders, newest first, by state. */
 export const loadStateOrders = memo(async () => {
-  const rows = await selectAllOptional<StateExecutiveOrder>('state_executive_orders', {
+  const rows = await selectAll<StateExecutiveOrder>('state_executive_orders', {
     select: 'state,number,label,title,signed_date,governor,revokes,url,register,summary,reason',
     order: 'state.asc,signed_date.desc.nullslast,number.desc',
   });
@@ -665,7 +647,7 @@ export interface BallotQuestion {
 
 /** Ballot questions by state, newest election first, then by number. */
 export const loadBallotQuestions = memo(async () => {
-  const rows = await selectAllOptional<BallotQuestion>('ballot_questions', {
+  const rows = await selectAll<BallotQuestion>('ballot_questions', {
     select:
       'state,election_date,number,kind,title,question,summary,yes_vote,no_vote,fiscal,argument_for,argument_against,reports,full_text,notes,source_url,yes_count,no_count',
     order: 'state.asc,election_date.desc,number.asc',
@@ -683,7 +665,7 @@ export interface StateBillCoverage {
 
 /** Per state: bills Open States lists for the current session, and how many we hold. */
 export const loadStateBillCoverage = memo(async () => {
-  const rows = await selectAllOptional<StateBillCoverage>('state_bill_coverage', {
+  const rows = await selectAll<StateBillCoverage>('state_bill_coverage', {
     select: 'state,session,reported_total,loaded,checked_at',
     order: 'state.asc',
   });
@@ -692,7 +674,7 @@ export const loadStateBillCoverage = memo(async () => {
 
 /** Every state's legislative sessions with their dates, by state. */
 export const loadStateSessions = memo(async () => {
-  const rows = await selectAllOptional<StateSession>('state_sessions', {
+  const rows = await selectAll<StateSession>('state_sessions', {
     select: 'state,identifier,name,classification,start_date,end_date',
     order: 'state.asc',
   });
@@ -701,7 +683,7 @@ export const loadStateSessions = memo(async () => {
 
 /** Each state committee's chairs and co-chairs, by committee id. */
 export const loadStateCommitteeChairs = memo(async () => {
-  const rows = await selectAllOptional<{ committee_id: string; seq: number; person_id: string | null; name: string }>(
+  const rows = await selectAll<{ committee_id: string; seq: number; person_id: string | null; name: string }>(
     'state_committee_members',
     { select: 'committee_id,seq,person_id,name', role: 'in.(chair,co-chair)', order: 'committee_id.asc,seq.asc' },
   );
@@ -780,9 +762,9 @@ export const loadPartyUnity = memo(async (): Promise<UnityRow[]> => (DEMO ? [] :
 export const loadMemberFinance = memo(
   async () =>
     new Map(
-      (
-        await selectAllOptional<MemberFinance>('member_finance', { select: FINANCE_COLUMNS, order: 'member_id.asc' })
-      ).map((f) => [f.member_id, f]),
+      (await selectAll<MemberFinance>('member_finance', { select: FINANCE_COLUMNS, order: 'member_id.asc' })).map(
+        (f) => [f.member_id, f],
+      ),
     ),
 );
 
@@ -790,7 +772,7 @@ export const loadMemberFinance = memo(
 
 /** Executive orders since 2009, newest first. */
 export const loadExecutiveOrders = memo(async () =>
-  selectAllOptional<ExecutiveOrder>('executive_orders', {
+  selectAll<ExecutiveOrder>('executive_orders', {
     select: EXECUTIVE_ORDER_COLUMNS,
     signing_date: 'gte.2009-01-20',
     order: 'signing_date.desc.nullslast,eo_number.desc.nullslast',
@@ -799,7 +781,7 @@ export const loadExecutiveOrders = memo(async () =>
 
 /** Nominations received in the current Congress (civilian and military), latest action first. */
 export const loadNominations = memo(async () =>
-  selectAllOptional<Nomination>('nominations', {
+  selectAll<Nomination>('nominations', {
     select: NOMINATION_COLUMNS,
     congress: `eq.${CURRENT_CONGRESS}`,
     order: 'latest_action_date.desc.nullslast,id.desc',
@@ -821,7 +803,7 @@ export const loadCommittees = memo(
   async () =>
     new Map(
       (
-        await selectAllOptional<Committee>('committees', {
+        await selectAll<Committee>('committees', {
           select: COMMITTEE_COLUMNS,
           current: 'eq.true',
           order: 'code.asc',
@@ -831,7 +813,7 @@ export const loadCommittees = memo(
 );
 
 export const loadCommitteeMembers = memo(async () =>
-  selectAllOptional<CommitteeMember>('committee_members', {
+  selectAll<CommitteeMember>('committee_members', {
     select: COMMITTEE_MEMBER_COLUMNS,
     order: 'committee_code.asc,rank.asc',
   }),
@@ -845,7 +827,7 @@ export const loadBillCommittees = memo(async () => {
 
 /** Hearings and markups this Congress, newest first. */
 export const loadCommitteeMeetings = memo(async () =>
-  selectAllOptional<CommitteeMeeting>('committee_meetings', {
+  selectAll<CommitteeMeeting>('committee_meetings', {
     select: COMMITTEE_MEETING_COLUMNS,
     congress: `eq.${CURRENT_CONGRESS}`,
     order: 'date.desc.nullslast,id.desc',
@@ -860,7 +842,7 @@ export const loadCommitteeMeetings = memo(async () =>
  * (lowest id), so lists and per-term counts show each decision once.
  */
 export const loadScotusCases = memo(async () => {
-  const rows = await selectAllOptional<ScotusCase>('scotus_cases', {
+  const rows = await selectAll<ScotusCase>('scotus_cases', {
     select: SCOTUS_COLUMNS,
     order: 'date_filed.desc,cluster_id.desc',
   });
@@ -869,7 +851,7 @@ export const loadScotusCases = memo(async () => {
 
 /** Supreme Court Database outcomes (who won, vote split), from 2009. */
 export const loadScotusOutcomes = memo(async () =>
-  selectAllOptional<ScotusOutcome>('scotus_outcomes', {
+  selectAll<ScotusOutcome>('scotus_outcomes', {
     select: SCOTUS_OUTCOME_COLUMNS,
     order: 'term.desc,scdb_case_id.desc',
   }),
@@ -887,22 +869,22 @@ export const loadScotusOutcomeMap = memo(async () =>
  */
 export const loadCaseAbout = memo(async () => {
   const [summaries, lineups, topics, outcomes] = await Promise.all([
-    selectAllOptional<{ cluster_id: number; syllabus_text: string }>('scotus_cases', {
+    selectAll<{ cluster_id: number; syllabus_text: string }>('scotus_cases', {
       select: 'cluster_id,syllabus_text',
       syllabus_text: 'not.is.null',
     }),
-    selectAllOptional<{ cluster_id: number; separate_opinions: SeparateOpinion[]; opinion_lineup: string | null }>(
+    selectAll<{ cluster_id: number; separate_opinions: SeparateOpinion[]; opinion_lineup: string | null }>(
       'scotus_cases',
       { select: 'cluster_id,separate_opinions,opinion_lineup', opinions_checked_at: 'not.is.null' },
     ),
-    selectAllOptional<{ scdb_case_id: string; issue: number | null; issue_area: number | null }>('scotus_outcomes', {
+    selectAll<{ scdb_case_id: string; issue: number | null; issue_area: number | null }>('scotus_outcomes', {
       select: 'scdb_case_id,issue,issue_area',
       issue_area: 'not.is.null',
     }),
     loadScotusOutcomeMap(),
   ]);
   // The provision each case turned on, read on its own so a database without the column yet still builds.
-  const provisions = await selectAllOptional<{ scdb_case_id: string; law_supp: number }>('scotus_outcomes', {
+  const provisions = await selectAll<{ scdb_case_id: string; law_supp: number }>('scotus_outcomes', {
     select: 'scdb_case_id,law_supp',
     law_supp: 'not.is.null',
   });
@@ -945,29 +927,38 @@ function memoByCity<T>(fn: (city: string) => Promise<T>): (city: string) => Prom
   };
 }
 
+/**
+ * One city's rows of a table. The build reads the table once for every city, so a page per
+ * city doesn't mean a request per city (the data Worker allows 120 a minute).
+ */
+const cityTables = new Map<string, Promise<{ city: string }[]>>();
+async function cityRows<T>(table: string, city: string, params: Params): Promise<T[]> {
+  const key = `${table} ${params.select}`;
+  let all = cityTables.get(key);
+  if (!all) cityTables.set(key, (all = selectAll(table, { ...params, select: `city,${params.select}` })));
+  return (await all).filter((r) => r.city === city) as T[];
+}
+
 /** The city's 311 report (the last 30 days and the 30 before), or null without 311 data. */
 export const loadCity311 = memoByCity(async (city) => {
-  const [row] = await selectAllOptional<{ report: Report311 }>('city_311_reports', {
+  const [row] = await cityRows<{ report: Report311 }>('city_311_reports', city, {
     select: 'report',
-    city: `eq.${city}`,
   });
   return row?.report ?? null;
 });
 
 /** Zoning decisions in the last year, counted per neighborhood and outcome. */
 export const loadZbaDecisionCounts = memoByCity((city) =>
-  selectAllOptional<ZbaDecisionCount>('zba_decision_counts', {
+  cityRows<ZbaDecisionCount>('zba_decision_counts', city, {
     select: 'neighborhood,decision,cases',
-    city: `eq.${city}`,
     order: 'neighborhood.asc,decision.asc',
   }),
 );
 
 /** Zoning appeals with a hearing still to come. */
 export const loadZbaAppeals = memoByCity((city) =>
-  selectAllOptional<ZbaAppeal>('zba_appeals', {
+  cityRows<ZbaAppeal>('zba_appeals', city, {
     select: ZBA_COLUMNS,
-    city: `eq.${city}`,
     order: 'hearing_date.asc,boa_apno.asc',
   }),
 );
@@ -975,25 +966,22 @@ export const loadZbaAppeals = memoByCity((city) =>
 /** The operating budget, from line-item data (Boston) or a printed summary (Worcester); null without either. */
 export const loadCityOperating = memoByCity(async (city): Promise<OperatingSummary | null> => {
   const [lines, docs, printed] = await Promise.all([
-    selectAllOptional<CityBudgetLine>('city_budget_lines', {
+    cityRows<CityBudgetLine>('city_budget_lines', city, {
       select: CITY_BUDGET_COLUMNS,
-      city: `eq.${city}`,
       order: 'kind.asc,fiscal_year.asc,dept.asc,grouping.asc,line.asc,basis.asc',
     }),
-    selectAllOptional<{
+    cityRows<{
       fiscal_year: number;
       stage: 'proposed' | 'adopted';
       title: string;
       source_url: string;
       columns: string[];
-    }>('local_operating_documents', {
+    }>('local_operating_documents', city, {
       select: 'fiscal_year,stage,title,source_url,columns',
-      city: `eq.${city}`,
       order: 'fiscal_year.desc',
     }),
-    selectAllOptional<OperatingLine & { fiscal_year: number }>('local_operating_lines', {
+    cityRows<OperatingLine & { fiscal_year: number }>('local_operating_lines', city, {
       select: 'fiscal_year,kind,seq,grp,label,amounts',
-      city: `eq.${city}`,
       order: 'kind.asc,seq.asc',
     }),
   ]);
@@ -1019,27 +1007,23 @@ export const loadCityOperating = memoByCity(async (city): Promise<OperatingSumma
 /** Capital projects: a multi-year plan (Boston) or annual budgets (Worcester); null without either. */
 export const loadCityCapital = memoByCity(async (city): Promise<CapitalView | null> => {
   const [plan, left, docs, items] = await Promise.all([
-    selectAllOptional<CapitalProject>('capital_projects', {
+    cityRows<CapitalProject>('capital_projects', city, {
       select: CAPITAL_COLUMNS,
-      city: `eq.${city}`,
       order: 'total_budget.desc,proj_id.asc',
     }),
     // On its own, so a build before the column's migration still has the plan.
-    selectAllOptional<{ proj_id: string; left_plan_on: string }>('capital_projects', {
+    cityRows<{ proj_id: string; left_plan_on: string }>('capital_projects', city, {
       select: 'proj_id,left_plan_on',
-      city: `eq.${city}`,
       left_plan_on: 'not.is.null',
       order: 'proj_id.asc',
     }),
-    selectAllOptional<CapitalDocument>('local_capital_documents', {
+    cityRows<CapitalDocument>('local_capital_documents', city, {
       select: 'fiscal_year,stage,title,source_url,plan_years,plan',
-      city: `eq.${city}`,
       order: 'fiscal_year.desc',
     }),
-    selectAllOptional<CapitalItem>('local_capital_items', {
+    cityRows<CapitalItem>('local_capital_items', city, {
       select:
         'fiscal_year,stage,seq,department,category,title,description,borrowing,cash,new_authorization,prior_authorization,grants',
-      city: `eq.${city}`,
       order: 'fiscal_year.desc,seq.asc',
     }),
   ]);
@@ -1077,9 +1061,8 @@ export const loadCityCapital = memoByCity(async (city): Promise<CapitalView | nu
 });
 
 export const loadCityOfficials = memoByCity((city) =>
-  (DEMO ? select : selectAllOptional)<LocalOfficial>('local_officials', {
+  cityRows<LocalOfficial>('local_officials', city, {
     select: LOCAL_OFFICIAL_COLUMNS,
-    city: `eq.${city}`,
     current: 'eq.true',
     order: 'district.asc.nullslast,name.asc',
   }),
@@ -1096,16 +1079,48 @@ export const loadRecentLocalMatters = memoByCity((city) =>
   }),
 );
 
+/** Every council matter without its longer texts: what lists count and sort by, and agendas link to. */
+const loadMatterFacts = memo(() =>
+  selectAll<LocalMatter>('local_matters', {
+    select: 'id,city,matter_id,title,type,status,passed_date,latest_action_date',
+    order: 'id.asc',
+  }),
+);
+
+/**
+ * The matters each councilor sponsored, newest first: light rows for every one (the counts
+ * and filters), and full rows for the ten each page shows first.
+ */
+const loadCouncilSponsored = memo(async () => {
+  const sponsors = await selectAll<Pick<LocalSponsorship, 'matter_id' | 'official_id'>>('local_matter_sponsors', {
+    select: 'matter_id,official_id',
+    order: 'matter_id.asc',
+  });
+  const matters = new Map((await loadMatterFacts()).map((m) => [m.id, m]));
+  const byOfficial = new Map<string, LocalMatter[]>();
+  const first = new Set<string>();
+  for (const [official, list] of groupBy(sponsors, (s) => s.official_id)) {
+    const mine = list
+      .map((s) => matters.get(s.matter_id))
+      .filter((m): m is LocalMatter => m !== undefined)
+      .sort((a, b) => (b.latest_action_date ?? '').localeCompare(a.latest_action_date ?? ''));
+    byOfficial.set(official, mine);
+    for (const m of mine.filter((x) => !HIDDEN_MATTER_TYPES.includes(x.type ?? '')).slice(0, SPONSORED_FIRST))
+      first.add(m.id);
+  }
+  const rows = await selectByIds<LocalMatter>('local_matters', 'id', [...first], {
+    select: LOCAL_MATTER_COLUMNS,
+    order: 'id.asc',
+  });
+  return { byOfficial, full: new Map(rows.map((m) => [m.id, m])) };
+});
+
 /**
  * Counts for the council matters filters: every type; statuses and the total over
  * the default list (consent-agenda resolutions left out), so they match it.
  */
 export const loadLocalMatterFacets = memoByCity(async (city) => {
-  const rows = await selectAllOptional<{ type: string | null; status: string | null }>('local_matters', {
-    select: 'type,status',
-    city: `eq.${city}`,
-    order: 'id.asc',
-  });
+  const rows = (await loadMatterFacts()).filter((m) => m.city === city);
   const shown = rows.filter((r) => !HIDDEN_MATTER_TYPES.includes(r.type ?? ''));
   const count = (list: typeof rows, key: 'type' | 'status') => {
     const map = new Map<string, number>();
@@ -1115,20 +1130,26 @@ export const loadLocalMatterFacets = memoByCity(async (city) => {
   return { types: count(rows, 'type'), statuses: count(shown, 'status'), total: shown.length };
 });
 
+const loadAgendaItems = memo(() =>
+  selectAll<Omit<CityMeeting['items'][number], 'stored'> & { meeting_id: string }>('local_meeting_items', {
+    select: 'meeting_id,seq,matter_id,file_number,title',
+    order: 'meeting_id.asc,seq.asc',
+  }),
+);
+
 /**
  * Council and committee meetings, newest first, with the dockets on committee
  * agendas where the city records them. A joint meeting some systems list once per
  * committee is kept once.
  */
 export const loadCityMeetings = memoByCity(async (city): Promise<CityMeeting[]> => {
-  const rows = await (DEMO ? select : selectAllOptional)<
+  const rows = await cityRows<
     Omit<CityMeeting, 'items' | 'committees' | 'status'> & {
       committees?: string[] | null;
       status?: string | null;
     }
-  >('local_meetings', {
+  >('local_meetings', city, {
     select: 'id,date,time,starts_at,location,agenda_url,minutes_url,legistar_url,status,committees',
-    city: `eq.${city}`,
     order: 'date.desc,id.desc',
   });
   const seen = new Set<string>();
@@ -1140,26 +1161,10 @@ export const loadCityMeetings = memoByCity(async (city): Promise<CityMeeting[]> 
       seen.add(key);
       return true;
     });
-  const withCommittee = meetings.filter((m) => m.committees.length > 0).map((m) => m.id);
-  const items = withCommittee.length
-    ? await selectByIds<CityMeeting['items'][number] & { meeting_id: string }>(
-        'local_meeting_items',
-        'meeting_id',
-        withCommittee,
-        { select: 'meeting_id,seq,matter_id,file_number,title', order: 'meeting_id.asc,seq.asc' },
-      ).catch(() => [])
-    : [];
+  const withCommittee = new Set(meetings.filter((m) => m.committees.length > 0).map((m) => m.id));
+  const items = (await loadAgendaItems()).filter((i) => withCommittee.has(i.meeting_id));
   // Agenda lines are often procedural ("On the message and order, referred on…"); use the docket's own title.
-  const matterIds = [...new Set(items.map((i) => i.matter_id).filter((id): id is string => Boolean(id)))];
-  const titles = new Map(
-    (matterIds.length
-      ? await selectByIds<{ id: string; title: string }>('local_matters', 'id', matterIds, {
-          select: 'id,title',
-          order: 'id.asc',
-        })
-      : []
-    ).map((m) => [m.id, m.title]),
-  );
+  const titles = new Map((await loadMatterFacts()).map((m) => [m.id, m.title]));
   const byMeeting = groupBy(
     items.map((i) => {
       const stored = Boolean(i.matter_id && titles.has(i.matter_id));
@@ -1176,9 +1181,8 @@ export const loadCityMeetings = memoByCity(async (city): Promise<CityMeeting[]> 
  */
 export const loadCityCommittees = memoByCity(async (city): Promise<CityCommittee[]> => {
   const [committees, meetings] = await Promise.all([
-    selectAllOptional<Omit<CityCommittee, 'members'>>('local_committees', {
+    cityRows<Omit<CityCommittee, 'members'>>('local_committees', city, {
       select: 'id,slug,name,description,url',
-      city: `eq.${city}`,
       order: 'name.asc',
     }),
     loadCityMeetings(city),
@@ -1242,25 +1246,8 @@ export async function loadSponsoredMatters(officialId: string): Promise<LocalMat
     );
     return (DEMO_TABLES.local_matters as unknown as LocalMatter[]).filter((m) => ids.has(m.id));
   }
-  // Light rows for every matter (the counts and filters), full rows only for the ten shown first.
-  const rows = await selectAllOptional<{ matter: LocalMatter | null }>('local_matter_sponsors', {
-    select: 'matter:local_matters(id,matter_id,type,status,passed_date,latest_action_date)',
-    official_id: `eq.${officialId}`,
-  });
-  const light = rows
-    .map((r) => r.matter)
-    .filter((m): m is LocalMatter => m !== null)
-    .sort((a, b) => (b.latest_action_date ?? '').localeCompare(a.latest_action_date ?? ''));
-  const firstIds = light
-    .filter((m) => !HIDDEN_MATTER_TYPES.includes(m.type ?? ''))
-    .slice(0, SPONSORED_FIRST)
-    .map((m) => m.id);
-  const full = new Map(
-    (
-      await selectByIds<LocalMatter>('local_matters', 'id', firstIds, { select: LOCAL_MATTER_COLUMNS, order: 'id.asc' })
-    ).map((m) => [m.id, m]),
-  );
-  return light.map((m) => full.get(m.id) ?? m);
+  const { byOfficial, full } = await loadCouncilSponsored();
+  return (byOfficial.get(officialId) ?? []).map((m) => full.get(m.id) ?? m);
 }
 
 /** How many of a councilor's matters their page lists before the explorer takes over. */
@@ -1274,12 +1261,11 @@ export interface DistrictShape {
 }
 
 /** A city's council district outlines, for its map. */
-export const loadCouncilDistricts = memoByCity(async (city) =>
-  DEMO
-    ? city === 'ma-boston'
-      ? (DEMO_TABLES.council_districts as unknown as DistrictShape[])
-      : []
-    : rpc<DistrictShape[]>('council_district_shapes', { p_city: city }).catch(() => [] as DistrictShape[]),
+export const loadCouncilDistricts = memoByCity((city) =>
+  cityRows<DistrictShape>('council_districts', city, {
+    select: 'district,name,geojson',
+    order: 'district.asc',
+  }),
 );
 
 // ---- Massachusetts and other state bills -----------------------------------

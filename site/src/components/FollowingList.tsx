@@ -14,6 +14,7 @@ import {
   stateBillFallbackHref,
   stateLegislatorHref,
 } from '../lib/paths';
+import { inList, select } from '../lib/rest';
 import { stateBillsByIds } from '../lib/state-data';
 import FollowPitch from './FollowPitch';
 import Loader from './Loader';
@@ -71,6 +72,8 @@ const GROUPS: { type: Follow['target_type']; title: string }[] = [
   { type: 'discussion', title: 'Discussions' },
 ];
 
+const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((r) => [r.id, r]));
+
 export default function FollowingList() {
   const [state, setState] = useState<'loading' | 'signed-out' | 'ready' | 'error'>('loading');
   const [rows, setRows] = useState<Row[]>([]);
@@ -89,39 +92,34 @@ export default function FollowingList() {
       const follows = (data ?? []) as Follow[];
       const ids = (type: Follow['target_type']) =>
         follows.filter((f) => f.target_type === type).map((f) => f.target_id);
-      const named = async (table: string, columns: string, type: Follow['target_type']) =>
-        ids(type).length
-          ? new Map(
-              (
-                ((await client.from(table).select(columns).in('id', ids(type))).data ?? []) as unknown as {
-                  id: string;
-                  [k: string]: unknown;
-                }[]
-              ).map((r) => [r.id, r]),
-            )
-          : new Map<string, { id: string; [k: string]: unknown }>();
-      const [matters, officials, discussions] = await Promise.all([
-        named('local_matters', 'id,file_number,matter_id,title', 'local_matter'),
-        named('local_officials', 'id,name,seat', 'local_official'),
-        named('discussions', 'id,title,status', 'discussion'),
-      ]);
-      const [bills, members, stateBills, legislators] = await Promise.all([
+      type Named = { id: string; [k: string]: unknown };
+      // Names come from the public data; without them the list still shows, by id.
+      const named = async <T,>(table: string, columns: string, type: Follow['target_type'], key = 'id') => {
+        const wanted = ids(type);
+        const out: T[] = [];
+        for (let i = 0; i < wanted.length; i += 100)
+          out.push(
+            ...(await select<T>(table, { select: columns, [key]: inList(wanted.slice(i, i + 100)) }).catch(() => [])),
+          );
+        return out;
+      };
+      const [matters, officials, discussions, members, legislators, bills, stateBills] = await Promise.all([
+        named<Named>('local_matters', 'id,file_number,matter_id,title', 'local_matter').then(byId),
+        named<Named>('local_officials', 'id,name,seat', 'local_official').then(byId),
+        named<Named>('discussions', 'id,title,status', 'discussion').then(byId),
+        named<MemberRef>('members', 'bioguide_id,name,party,state', 'member', 'bioguide_id'),
+        named<LegislatorRef>(
+          'state_legislators',
+          'id,name,state,party,chamber,district,openstates_url',
+          'state_legislator',
+        ),
         billsByIds(ids('bill')).catch(() => []),
-        ids('member').length
-          ? client.from('members').select('bioguide_id,name,party,state').in('bioguide_id', ids('member'))
-          : { data: [] },
         ids('state_bill').length ? stateBillsByIds(ids('state_bill')).catch(() => []) : [],
-        ids('state_legislator').length
-          ? client
-              .from('state_legislators')
-              .select('id,name,state,party,chamber,district,openstates_url')
-              .in('id', ids('state_legislator'))
-          : { data: [] },
       ]);
       const billMap = new Map(bills.map((b) => [b.id, b as BillRef]));
-      const memberMap = new Map(((members.data ?? []) as MemberRef[]).map((m) => [m.bioguide_id, m]));
+      const memberMap = new Map(members.map((m) => [m.bioguide_id, m]));
       const stateBillMap = new Map(stateBills.map((b) => [b.id, b]));
-      const legislatorMap = new Map(((legislators.data ?? []) as LegislatorRef[]).map((l) => [l.id, l]));
+      const legislatorMap = new Map(legislators.map((l) => [l.id, l]));
       setRows(
         follows.map((f) => {
           if (f.target_type === 'bill') {

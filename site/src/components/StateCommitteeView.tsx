@@ -2,7 +2,7 @@ import { safeUrl } from '@civic/congress-client/safe-url';
 import { useEffect, useState } from 'preact/hooks';
 import { partyClass, stateName } from '../lib/format';
 import { href, stateCommitteeHref, stateHref, stateLegislatorHref } from '../lib/paths';
-import { select } from '../lib/rest';
+import { inList, select } from '../lib/rest';
 import {
   STATE_COMMITTEE_COLUMNS,
   chamberLabel,
@@ -48,7 +48,7 @@ export default function StateCommitteeView() {
       const [details, parents] = await Promise.all([
         ids.length
           ? select<Person>('state_legislators', {
-              id: `in.(${ids.map((i) => `"${i}"`).join(',')})`,
+              id: inList(ids.slice(0, 200)),
               select: 'id,party,chamber,district',
             })
           : Promise.resolve([]),

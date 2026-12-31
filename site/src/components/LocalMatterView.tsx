@@ -19,7 +19,7 @@ export interface MatterData {
   sponsors: Sponsor[];
 }
 
-/** Load a matter, its actions and sponsors from Supabase. */
+/** Load a matter, its actions and sponsors. */
 export async function loadMatter(id: string): Promise<MatterData | null> {
   const [matter] = await select<LocalMatter>('local_matters', { id: `eq.${id}`, select: LOCAL_MATTER_COLUMNS });
   if (!matter) return null;
@@ -35,7 +35,7 @@ export async function loadMatter(id: string): Promise<MatterData | null> {
 }
 
 interface Props extends MatterData {
-  /** Refresh from Supabase after hydration (prerendered pages). */
+  /** Refresh after hydration (prerendered pages). */
   live?: boolean;
   /** Official ids with a page on this site. */
   officialIds?: string[];
