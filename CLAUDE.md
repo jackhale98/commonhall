@@ -63,4 +63,4 @@ npm run test:db
 
 ## Res Publica
 
-[Res Publica](https://library.commonhall.org) is a separate repo: a library of founding texts and landmark Supreme Court cases. The two sites link by shared IDs: Supreme Court cases by CourtListener cluster ID, and Constitution clauses by Res Publica refs such as `Constitution.1.8.3`. Don't copy Res Publica data into CommonHall's database; read its published static index at build time.
+[Res Publica](https://respublicalibrary.org) is a separate repo: a library of founding texts and landmark Supreme Court cases. The two sites link by shared IDs: Supreme Court cases by CourtListener cluster ID, and Constitution clauses by Res Publica refs such as `Constitution.1.8.3`. Don't copy Res Publica data into CommonHall's database; read its published static index at build time.
