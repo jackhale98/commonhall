@@ -2885,6 +2885,8 @@ status page's `data_status` and `data_coverage`.
   `select private.copy_public_table('name', 'group_column')` in a Postgres migration. Deploy
   the Worker first.
 - **Released in two steps,** as §148: the tables and the job, then the site once D1 matches.
+- **The comparison earned its place on the first copy:** five tables grouped by a two-letter
+  state arrived empty, because a missing column length cut 'MA' to 'M'. Fixed in migration 092.
 - Checked on December 31, 2026 against a full copy: every row and column of the 43 tables and
   the members the same; the same 11,703 pages, differing only in the order of items that tie;
   the same matches for ten council searches but one (a word stem).
