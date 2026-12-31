@@ -244,7 +244,8 @@ npx supabase secrets set \
 - `STATE_DATA_URL` and `STATE_DATA_TOKEN`: the data Worker's address (e.g.
   `https://data.commonhall.org`) and the `STATE_DATA_TOKEN` you set in GitHub. With
   both set, `sync-state` also writes state legislature data to Cloudflare D1, which the site
-  reads ([decisions §133](decisions.md)); without them it writes to Postgres only.
+  reads, and `sync-congress-data` copies Congress's bills, roll calls and members there
+  (decisions [§133 and §148](decisions.md)); without them it writes to Postgres only.
 - Optional tuning: `FEC_HOURLY_CAP`, `SYNC_FEDERAL_RUN_CAP`, `SYNC_TIME_LIMIT_MS`,
   `OPENSTATES_DAILY_BUDGET`, `OPENSTATES_MIN_INTERVAL_MS`.
 

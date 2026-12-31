@@ -34,6 +34,7 @@ export * from './federal/executive.ts';
 export * from './federal/court.ts';
 export * from './federal/scdb.ts';
 export * from './federal/committees.ts';
+export * from './federal/congress-data.ts';
 export * from './local/boston-311.ts';
 export * from './local/city-budget.ts';
 export * from './local/somerville.ts';

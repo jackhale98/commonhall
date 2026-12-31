@@ -1,15 +1,18 @@
 /**
- * CommonHall's data Worker (docs/decisions.md §133): state legislature data in
- * Cloudflare D1, moved out of Supabase to keep the Postgres database under its 500 MB.
+ * CommonHall's data Worker (docs/decisions.md §133, §148): bills, histories and roll calls
+ * of the state legislatures and of Congress in Cloudflare D1, moved out of Supabase to keep
+ * the Postgres database under its 500 MB.
  *
  * - GET /v1/...: public, read-only JSON for the site and its build, cached at the edge
  *   (on a custom domain; workers.dev has no cache) and rate-limited per client IP
  *   (CLAUDE.md rule 7).
- * - POST /v1/ingest/...: writes from the state sync, only with the INGEST_TOKEN secret
+ * - POST /v1/ingest/...: writes from the state and Congress syncs, only with the INGEST_TOKEN secret
  *   as a bearer token. The token lives in this Worker's secrets and the sync's, never
  *   in the site (rule 2).
  */
 import type { D1Database } from './d1.ts';
+import { ingestCongress, type CongressBatch } from './congress-ingest.ts';
+import { CONGRESS_PARAMS, congressCoverage, readCongress } from './congress-read.ts';
 import { IngestError, ingestBills, type BillBatchItem } from './ingest.ts';
 import {
   MAX_IDS,
@@ -69,6 +72,7 @@ function json(body: unknown, status = 200, maxAge = 0): Response {
 
 /** The parameters each read uses. */
 const PARAMS: Record<string, string[]> = {
+  ...CONGRESS_PARAMS,
   '/v1/state-bills': ['ids', 'state', 'session', 'identifiers', 'q', 'limit', 'offset'],
   '/v1/state-bill': ['id'],
   '/v1/state-vote': ['id'],
@@ -162,8 +166,12 @@ export async function read(env: Env, url: URL): Promise<Response | null> {
       return json(await coverage(db), 200, BUILD_MAX_AGE);
     case '/health':
       return json({ ok: true });
-    default:
-      return null;
+    default: {
+      const answer = await readCongress(db, url);
+      if (!answer) return null;
+      const age = answer.for === 'build' ? BUILD_MAX_AGE : MAX_AGE;
+      return json(answer.body, answer.status, answer.status === 200 ? age : answer.status === 404 ? 60 : 0);
+    }
   }
 }
 
@@ -182,6 +190,10 @@ async function ingest(env: Env, url: URL, request: Request): Promise<Response> {
         if (!Array.isArray(items)) return bad('items must be a list');
         return json(await ingestBills(env.DB, items as BillBatchItem[]));
       }
+      case '/v1/ingest/congress':
+        return json(await ingestCongress(env.DB, body as CongressBatch));
+      case '/v1/ingest/congress-coverage':
+        return json({ rows: await congressCoverage(env.DB) });
       case '/v1/ingest/coverage':
         // The sync's own read of what is stored, uncached (data_coverage in Supabase).
         return json(await coverage(env.DB));

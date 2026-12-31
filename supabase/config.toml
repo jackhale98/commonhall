@@ -499,6 +499,11 @@ enabled = true
 verify_jwt = false
 import_map = "./functions/deno.json"
 
+[functions.sync-congress-data]
+enabled = true
+verify_jwt = false
+import_map = "./functions/deno.json"
+
 [functions.sync-committees]
 enabled = true
 verify_jwt = false
