@@ -6,9 +6,9 @@ import { billDisplayTitle, billNumberLabel, congressLabel, formatDate, paragraph
 import { billHref, href } from '../lib/paths';
 import { clauseLinks, type ClauseIndex } from '../lib/respublica';
 import { redirectIfPrerendered } from '../lib/prerendered';
-import { select } from '../lib/rest';
-import { BILL_PAGE_COLUMNS, type Bill, type BillAction, type Member } from '../lib/types';
-import { BILL_COMMITTEE_COLUMNS, type BillCommittee } from '../lib/committees';
+import { wholeBill, type MemberRef } from '../lib/congress-data';
+import type { Bill, BillAction } from '../lib/types';
+import type { BillCommittee } from '../lib/committees';
 import ActionTimeline from './ActionTimeline';
 import BillFacts from './BillFacts';
 import CitedAuthority from './CitedAuthority';
@@ -20,8 +20,6 @@ import Loader from './Loader';
 import VoteList, { type VoteListItemData } from './VoteList';
 import YourRepsOnBill from './YourRepsOnBill';
 
-type MemberRef = Pick<Member, 'bioguide_id' | 'name' | 'party' | 'state' | 'district' | 'chamber'>;
-
 interface View {
   bill: Bill;
   sponsor: MemberRef | null;
@@ -32,48 +30,6 @@ interface View {
   /** Roll calls on the bill that we hold (any Congress we've synced). */
   votes?: VoteListItemData[];
   source: 'database' | 'archive';
-}
-
-/** Roll calls on a bill, newest first; votes.bill_id is indexed, and an empty list is fine. */
-const loadVotes = (id: string) =>
-  select<VoteListItemData>('votes', {
-    bill_id: `eq.${id}`,
-    select: 'id,chamber,roll_number,date,question,result,yea_total,nay_total,present_total,not_voting_total',
-    order: 'date.desc.nullslast,id.desc',
-  }).catch(() => [] as VoteListItemData[]);
-
-const MEMBER_REF = 'bioguide_id,name,party,state,district,chamber';
-
-async function loadFromDatabase(id: string): Promise<View | null> {
-  const [bill] = await select<Bill>('bills', { id: `eq.${id}`, select: BILL_PAGE_COLUMNS });
-  if (!bill) return null;
-  const [actions, cosponsors, subjects, sponsor, committees] = await Promise.all([
-    select<View['actions'][number]>('bill_actions', {
-      bill_id: `eq.${id}`,
-      select: 'seq,action_date,text,chamber,source_system',
-      order: 'seq.asc',
-    }),
-    select<View['cosponsors'][number]>('bill_cosponsors', {
-      bill_id: `eq.${id}`,
-      select: `member_id,withdrawn_date,is_original,member:members(${MEMBER_REF})`,
-      order: 'sponsored_date.asc',
-    }),
-    select<{ subject: string }>('bill_subjects', { bill_id: `eq.${id}`, select: 'subject', order: 'subject.asc' }),
-    bill.sponsor_id
-      ? select<MemberRef>('members', { bioguide_id: `eq.${bill.sponsor_id}`, select: MEMBER_REF })
-      : Promise.resolve([]),
-    // Optional: older deployments may not have the table yet.
-    select<BillCommittee>('bill_committees', { bill_id: `eq.${id}`, select: BILL_COMMITTEE_COLUMNS }).catch(() => []),
-  ]);
-  return {
-    bill,
-    sponsor: sponsor[0] ?? null,
-    actions,
-    cosponsors,
-    subjects: subjects.map((s) => s.subject),
-    committees,
-    source: 'database',
-  };
 }
 
 export default function BillFallback() {
@@ -93,9 +49,9 @@ export default function BillFallback() {
       try {
         const clean = billHref(ref.congress, ref.type, ref.number);
         if (await redirectIfPrerendered((i) => (i.bills.includes(id) ? clean : null))) return;
-        const [fromDb, votes] = await Promise.all([loadFromDatabase(id), loadVotes(id)]);
-        if (fromDb) {
-          setView({ ...fromDb, votes });
+        const stored = await wholeBill(id);
+        if (stored) {
+          setView({ ...stored, source: 'database' });
           setState('ready');
           return;
         }
@@ -111,7 +67,7 @@ export default function BillFallback() {
           setState(result.status === 404 ? 'missing' : 'error');
           return;
         }
-        setView({ ...result.payload, votes, source: 'archive' });
+        setView({ ...result.payload, source: 'archive' });
         setState('ready');
       } catch {
         setState('error');
@@ -192,6 +148,7 @@ export default function BillFallback() {
       </section>
 
       <YourRepsOnBill
+        billId={bill.id}
         sponsorId={bill.sponsor_id}
         cosponsorIds={active.map((c) => c.member_id)}
         votes={(view.votes ?? []).map((v) => ({ id: v.id, chamber: v.chamber, question: v.question, date: v.date }))}

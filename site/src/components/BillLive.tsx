@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { billJourney, type JourneyStep } from '@civic/congress-client/journey';
 import type { BillStatus } from '@civic/congress-client/status';
 import { formatDate } from '../lib/format';
-import { select } from '../lib/rest';
+import { wholeBill, billsByIds } from '../lib/congress-data';
 import type { BillAction } from '../lib/types';
 import ActionTimeline from './ActionTimeline';
 import StatusTracker from './StatusTracker';
@@ -41,27 +41,13 @@ const currentBill = (id: string) => {
   if (!current.has(id))
     current.set(
       id,
-      select<Current>('bills', { id: `eq.${id}`, select: 'status,latest_action_date,latest_action_text' }).then(
-        (rows) => rows[0] ?? null,
-      ),
+      billsByIds([id]).then((rows) => rows[0] ?? null),
     );
   return current.get(id)!;
 };
 
-/** The actions as they are now, read once for both islands. */
-const newActions = new Map<string, Promise<Action[]>>();
-const currentActions = (id: string) => {
-  if (!newActions.has(id))
-    newActions.set(
-      id,
-      select<Action>('bill_actions', {
-        bill_id: `eq.${id}`,
-        select: 'seq,action_date,text,chamber,source_system',
-        order: 'seq.asc',
-      }),
-    );
-  return newActions.get(id)!;
-};
+/** The actions as they are now, read once for both islands (wholeBill). */
+const currentActions = async (id: string): Promise<Action[]> => (await wholeBill(id))?.actions ?? [];
 
 /**
  * The live parts of a prerendered bill page. Renders the build-time values (so
@@ -85,7 +71,14 @@ export default function BillLive(props: Props) {
         const stale = newer || (props.part === 'timeline' && built === 0);
         const actions = stale ? await currentActions(props.billId) : null;
         if (cancelled) return;
-        setLive((prev) => ({ ...prev, ...row, actions: actions ?? prev.actions }));
+        const { status, latest_action_date, latest_action_text } = row;
+        setLive((prev) => ({
+          ...prev,
+          status,
+          latest_action_date,
+          latest_action_text,
+          actions: actions ?? prev.actions,
+        }));
         if (actions) setFresh(actions);
         setChecked('fresh');
       } catch {

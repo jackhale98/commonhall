@@ -5,7 +5,7 @@
  */
 export const SUPABASE_URL: string = import.meta.env.PUBLIC_SUPABASE_URL ?? '';
 export const SUPABASE_ANON_KEY: string = import.meta.env.PUBLIC_SUPABASE_ANON_KEY ?? '';
-/** The data Worker with state bills (workers/data), e.g. https://data.commonhall.org. Empty: none are shown. */
+/** The data Worker with bills and roll calls (workers/data), e.g. https://data.commonhall.org. Empty: none are shown. */
 export const STATE_DATA_URL: string = import.meta.env.PUBLIC_STATE_DATA_URL ?? '';
 export const SITE_NAME = import.meta.env.PUBLIC_SITE_NAME || 'CommonHall';
 

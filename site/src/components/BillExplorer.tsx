@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { SEARCH_CAP, matchCount } from '../lib/bill-search';
+import { matchCount } from '../lib/bill-search';
 import { latestOnly } from '../lib/latest';
 import { BILL_STATUSES, STATUS_LABELS } from '@civic/congress-client/status';
 import { memberHref } from '../lib/paths';
-import { EXACT_COUNT_LIMIT, RestError, inList, rpc, selectWithCount, type Params } from '../lib/rest';
-import { BILL_LIST_COLUMNS, type BillListItem as Bill } from '../lib/types';
+import { findBills, type BillQuery } from '../lib/congress-data';
+import type { BillListItem as Bill } from '../lib/types';
 import BillListItem from './BillListItem';
 
 type DemoBill = Bill & { sponsor_party?: string | null; summary_text?: string | null };
@@ -126,30 +126,21 @@ function writeFilters(f: Filters) {
 
 const isDefault = (f: Filters) => unfiltered(f) && f.scope === 'moving' && f.sort === 'latest' && f.page === 1;
 
-/** Has a filter beside the search words. */
-const narrowed = (f: Filters) => !unfiltered({ ...f, q: '' });
-
-/** An estimated count to three significant figures: 12,345 → "12,300". */
-const roughly = (n: number) => Number(n.toPrecision(3)).toLocaleString();
-
-/** Build PostgREST filters shared by the table query and the search RPC. */
-function restFilters(f: Filters, congress: number, discussed: string[]): Params {
-  const params: Params = { congress: `eq.${congress}` };
-  // No discussed bills: match nothing.
-  if (f.discussed) params.id = discussed.length ? inList(discussed) : 'is.null';
-  let select = BILL_LIST_COLUMNS;
-  if (f.chamber === 'house') params.bill_type = 'in.(hr,hjres,hconres,hres)';
-  if (f.chamber === 'senate') params.bill_type = 'in.(s,sjres,sconres,sres)';
-  if (f.status) params.status = `eq.${f.status}`;
-  if (movingOnly(f)) params.status = `in.(${MOVING.join(',')})`;
-  if (f.policy) params.policy_area = `eq.${f.policy}`;
-  if (f.sponsor) params.sponsor_id = `eq.${f.sponsor}`;
-  if (f.party) {
-    select += ',sponsor:members!inner(party)';
-    params['sponsor.party'] = `eq.${f.party}`;
-  }
-  params.select = select;
-  return params;
+/** The Worker's query for these filters. */
+function billQuery(f: Filters, congress: number, discussed: string[]): BillQuery {
+  return {
+    congress,
+    chamber: f.chamber,
+    status: movingOnly(f) ? MOVING : f.status ? [f.status] : undefined,
+    policy: f.policy,
+    party: f.party,
+    sponsor: f.sponsor,
+    ids: f.discussed ? discussed.slice(0, 200) : undefined,
+    sort: f.sort === 'introduced' ? 'introduced' : undefined,
+    q: f.q,
+    limit: PAGE_SIZE,
+    offset: (f.page - 1) * PAGE_SIZE,
+  };
 }
 
 export default function BillExplorer({
@@ -200,37 +191,14 @@ export default function BillExplorer({
     setState('loading');
     (async () => {
       try {
-        const params = restFilters(filters, congress, discussed);
-        let rows: Bill[];
-        let count: number;
-        if (filters.q.trim()) {
-          // Ranked full-text search; filters apply to the top matches (the count says so).
-          rows = await rpc<Bill[]>('search_bills', { q: filters.q.trim(), max_results: SEARCH_CAP }, params);
-          count = rows.length;
-          rows = rows.slice((filters.page - 1) * PAGE_SIZE, filters.page * PAGE_SIZE);
-        } else {
-          const order =
-            filters.sort === 'introduced'
-              ? 'introduced_date.desc.nullslast,number.desc'
-              : 'latest_action_date.desc.nullslast,id.asc';
-          const result = await selectWithCount<Bill>('bills', {
-            ...params,
-            order,
-            limit: PAGE_SIZE,
-            offset: (filters.page - 1) * PAGE_SIZE,
-          });
-          rows = result.rows;
-          count = result.count;
-        }
+        const { rows, total: count } = await findBills(billQuery(filters, congress, discussed));
         if (!isLatest()) return;
         setBills(rows);
         setTotal(count);
         setState('idle');
-      } catch (e) {
+      } catch {
         if (!isLatest()) return;
-        setError(
-          e instanceof RestError && e.status === 400 ? 'That search could not be understood.' : 'Could not load bills.',
-        );
+        setError('Could not load bills.');
         setState('error');
       }
     })();
@@ -391,8 +359,8 @@ export default function BillExplorer({
             : total === null
               ? 'Most recently active bills'
               : filters.q && !local
-                ? matchCount(total, narrowed(filters))
-                : `${total > EXACT_COUNT_LIMIT && !isDefault(filters) ? `About ${roughly(total)}` : total.toLocaleString()} ${total === 1 ? 'bill' : 'bills'}${filters.q ? ' matching' : movingOnly(filters) ? ' that moved past committee, latest action first' : ''}`}
+                ? matchCount(total)
+                : `${total.toLocaleString()} ${total === 1 ? 'bill' : 'bills'}${filters.q ? ' matching' : movingOnly(filters) ? ' that moved past committee, latest action first' : ''}`}
         {state === 'idle' && unfiltered(filters) && (
           <>
             {' · '}

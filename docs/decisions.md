@@ -2794,8 +2794,8 @@ writes both databases until phase 3 drops the Postgres tables.
 
 The next step of moving off Supabase after the state legislatures (§133). Bills with their
 actions, co-sponsors, subjects and committees, roll calls with every position, and the
-members those name are copied to the data Worker's D1 database, where the site and its build
-will read them (step 2 below). Members' own pages, committee rosters,
+members those name are copied to the data Worker's D1 database, and the site and its build
+read them there (`site/src/lib/congress-data.ts`). Members' own pages, committee rosters,
 hearings, nominations and everything people write stay in Supabase for now.
 
 - **Triggers note what changed, and one job sends it.** Several jobs write these tables, so
@@ -2824,7 +2824,7 @@ hearings, nominations and everything people write stay in Supabase for now.
   until then going back is a revert of the site.
 - **An outage has the same two alarms as §147:** the build fails when the Worker is down or
   holds no bills, and the last site stays up.
-- **Released in two steps:** the tables and the job first, the site once the job's daily
-  comparison has passed. Step 1 is done; until step 2 the site still reads Supabase.
+- **Released in two steps** on December 31, 2026: the tables and the job first, then the site,
+  once every bill in D1 had been compared with Supabase and matched.
 - Checked on December 31, 2026 against a full copy: the same 2,948 prebuilt bills, the same
   vote, party-line and co-sponsor figures for every member, and the same text on 59 pages.

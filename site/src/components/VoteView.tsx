@@ -4,46 +4,17 @@ import { parseBillId, parseVoteId } from '@civic/congress-client/ids';
 import { billDisplayTitle, billNumberLabel, formatDateTime, partyLabel, stateName } from '../lib/format';
 import { savedDistricts, type SavedDistricts } from '../lib/auth';
 import { billHref } from '../lib/paths';
-import { select } from '../lib/rest';
+import { voteRecord, type Position, type VoteRecord, type VoteRow } from '../lib/congress-data';
 import { thresholdNote, voteAbout } from '../lib/votes';
-import type { Member } from '../lib/types';
 import { voteSegments } from '../lib/charts';
 import MemberChip from './MemberChip';
 import StackedBar from './viz/StackedBar';
 import VoteSeats, { SeatKey } from './viz/VoteSeats';
 import Loader from './Loader';
 
-export interface Vote {
-  id: string;
-  chamber: 'house' | 'senate';
-  congress: number;
-  session: number;
-  roll_number: number;
-  date: string | null;
-  question: string | null;
-  title: string | null;
-  vote_type: string | null;
-  majority_requirement: string | null;
-  result: string | null;
-  bill_id: string | null;
-  amendment: string | null;
-  yea_total: number;
-  nay_total: number;
-  present_total: number;
-  not_voting_total: number;
-  source_url: string | null;
-}
-
-const VOTE_COLUMNS =
-  'id,chamber,congress,session,roll_number,date,question,title,vote_type,majority_requirement,result,bill_id,amendment,yea_total,nay_total,present_total,not_voting_total,source_url';
-
-export type Position = 'yea' | 'nay' | 'present' | 'not_voting';
-export interface Row {
-  member_id: string;
-  position: Position;
-  party: string | null;
-  member: Pick<Member, 'bioguide_id' | 'name' | 'party' | 'state' | 'district' | 'chamber'> | null;
-}
+export type Vote = Omit<VoteRow, 'nomination_id'>;
+export type { Position };
+export type Row = VoteRecord['positions'][number];
 
 export const POSITION_LABELS: Record<Position, string> = {
   yea: 'Yea',
@@ -80,22 +51,10 @@ export default function VoteView({ initial }: Props) {
     const id = new URLSearchParams(window.location.search).get('id') ?? '';
     if (!parseVoteId(id)) return setState('invalid');
     (async () => {
-      const [v] = await select<Vote>('votes', { id: `eq.${id}`, select: VOTE_COLUMNS });
-      if (!v) return setState('missing');
-      const [positions, bills] = await Promise.all([
-        select<Row>('vote_positions', {
-          vote_id: `eq.${id}`,
-          select: 'member_id,position,party,member:members(bioguide_id,name,party,state,district,chamber)',
-        }),
-        // The vote still shows without it.
-        v.bill_id
-          ? select<{ short_title: string | null; title: string }>('bills', {
-              id: `eq.${v.bill_id}`,
-              select: 'short_title,title',
-            }).catch(() => [])
-          : [],
-      ]);
-      setBillTitle(bills[0] ? billDisplayTitle(bills[0]) : null);
+      const found = await voteRecord(id);
+      if (!found) return setState('missing');
+      const { vote: v, bill, positions } = found;
+      setBillTitle(bill ? billDisplayTitle(bill) : null);
       setVote(v);
       setRows(positions);
       setState('ready');

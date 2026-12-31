@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { parseBillId } from '@civic/congress-client/ids';
 import { getClient, hasStoredSession, unfollow } from '../lib/auth';
 import { matterLabel } from '../lib/cities';
+import { billsByIds } from '../lib/congress-data';
 import { billDisplayTitle, billNumberLabel } from '../lib/format';
 import {
   billHref,
@@ -105,9 +106,7 @@ export default function FollowingList() {
         named('discussions', 'id,title,status', 'discussion'),
       ]);
       const [bills, members, stateBills, legislators] = await Promise.all([
-        ids('bill').length
-          ? client.from('bills').select('id,congress,bill_type,number,title,short_title').in('id', ids('bill'))
-          : { data: [] },
+        billsByIds(ids('bill')).catch(() => []),
         ids('member').length
           ? client.from('members').select('bioguide_id,name,party,state').in('bioguide_id', ids('member'))
           : { data: [] },
@@ -119,7 +118,7 @@ export default function FollowingList() {
               .in('id', ids('state_legislator'))
           : { data: [] },
       ]);
-      const billMap = new Map(((bills.data ?? []) as BillRef[]).map((b) => [b.id, b]));
+      const billMap = new Map(bills.map((b) => [b.id, b as BillRef]));
       const memberMap = new Map(((members.data ?? []) as MemberRef[]).map((m) => [m.bioguide_id, m]));
       const stateBillMap = new Map(stateBills.map((b) => [b.id, b]));
       const legislatorMap = new Map(((legislators.data ?? []) as LegislatorRef[]).map((l) => [l.id, l]));
