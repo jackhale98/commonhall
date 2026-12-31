@@ -12,7 +12,7 @@ export interface RecordRow {
   href: string;
   /** A second line: what it revokes, the dissents. */
   note?: string;
-  /** Chips after the meta: "Discussion open". */
+  /** Chips after the meta: "Has a discussion". */
   tags?: string[];
   /** The value the menu filters on: a year, a governor. */
   group: string;

@@ -135,7 +135,7 @@ export default function BillFallback() {
   const summary = paragraphs(bill.summary_text);
 
   return (
-    <article>
+    <article class="reading">
       <DiscussionRequest targetType="bill" targetId={bill.id} />
       <header>
         <p class="eyebrow">

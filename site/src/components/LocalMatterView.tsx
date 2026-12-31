@@ -56,7 +56,7 @@ export default function LocalMatterView(props: Props) {
   const label = matterLabel(matter);
   const city = cityOf(matter.id);
   return (
-    <article>
+    <article class="reading">
       <p class="eyebrow">
         {label} · {city?.council ?? 'City Council'}
         {matter.type ? ` · ${matter.type}` : ''}

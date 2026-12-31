@@ -1,6 +1,8 @@
 import { safeUrl } from '@civic/congress-client/safe-url';
+import { committeeTrail, type CommitteeRef } from '../lib/committees';
 import { formatDateTime } from '../lib/format';
 import { KIND_FILL, type MeetingKind } from '../lib/meetings';
+import { href } from '../lib/paths';
 
 export interface MeetingRow {
   id: string;
@@ -17,8 +19,24 @@ export interface MeetingRow {
   url: string;
 }
 
+interface Props {
+  m: MeetingRow;
+  /** Committees with a page here, by code, so each name links to its page. */
+  known?: ReadonlyMap<string, CommitteeRef>;
+  /** The committee whose page this is on: only its subcommittees are named. */
+  within?: string;
+}
+
 /** One hearing or markup in a list. */
-export default function MeetingItem({ m, hideCommittees = false }: { m: MeetingRow; hideCommittees?: boolean }) {
+export default function MeetingItem({ m, known, within }: Props) {
+  // "House Judiciary › Immigration", each part a link. A committee with no page keeps its plain name.
+  const trails = m.committees
+    .map((code, i) => {
+      const trail = known ? committeeTrail(code, known) : [];
+      return trail.length ? trail : [{ code: '', label: m.committeeNames[i] ?? '' }];
+    })
+    .map((trail) => trail.filter((part) => part.label && part.code !== within))
+    .filter((trail) => trail.length > 0);
   const off = /cancel|postpon/i.test(m.status ?? '');
   return (
     <li class={off ? 'meeting is-off' : 'meeting'}>
@@ -33,7 +51,18 @@ export default function MeetingItem({ m, hideCommittees = false }: { m: MeetingR
         </a>
       </p>
       <p class="small muted">
-        {!hideCommittees && m.committeeNames.length > 0 && <>{m.committeeNames.join(', ')} · </>}
+        {trails.map((trail, i) => (
+          <>
+            {i > 0 && ', '}
+            {trail.map((part, n) => (
+              <>
+                {n > 0 && ' › '}
+                {part.code ? <a href={href(`committees/${part.code}/`)}>{part.label}</a> : part.label}
+              </>
+            ))}
+          </>
+        ))}
+        {trails.length > 0 && m.location && ' · '}
         {m.location}
         {m.witnesses.length > 0 && (
           <>

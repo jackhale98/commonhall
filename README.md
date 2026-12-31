@@ -47,7 +47,8 @@ about, and take part in moderated public discussions.
   highlights the closest votes.
 - Look up any member of Congress: photo, contact details, sponsored bills, recent
   votes, and how often they vote and vote with their party.
-- Browse every committee and subcommittee: chair and ranking member, the full
+- Browse every committee and subcommittee by chamber, from A to Z, or filter by name,
+  chair or ranking member. Each has a page: chair and ranking member, the full
   roster by party, the bills sent to it (still in committee or reported out),
   and upcoming and recent hearings and markups with witnesses and video. Member
   pages list each member's committee seats; bill pages list the committees a bill
@@ -385,33 +386,35 @@ create them from the site; Pol.is creates the poll the first time its page loads
 **Create a discussion**
 
 1. Sign in and open **Admin: discussions** (in the footer and on the Account page).
-2. Fill in the form: a short **id** (it becomes the address and the Pol.is page
-   id, and cannot change), a neutral question as the **title**, a one-paragraph
-   **prompt**, the **jurisdiction**, and what it is **about** (a bill, Massachusetts
-   or Connecticut bill, council matter, executive order or Supreme Court decision).
-3. Save it as a **draft** and open its page from the admin list while signed in to
-   Pol.is. That first load creates the poll in your Pol.is account.
+2. Press **New discussion**. Paste the address of the page **it is about** (a bill,
+   Massachusetts or Connecticut bill, council matter, executive order, Supreme Court
+   decision or city project), then write a neutral **question** and a paragraph of
+   **background**. The page address is made from the question; it is also the Pol.is
+   page id and can't change later.
+3. It saves as a **draft**. Press **View** while signed in to Pol.is. That first load
+   creates the poll in your Pol.is account.
 4. In the Pol.is dashboard, turn on **strict moderation** and add 6–10 balanced
    **seed statements**.
-5. Set the status to **open**. It appears in the discussion lists and on the
-   item's page straight away; the next build gives it its own prerendered page.
+5. Press **Open**. It appears in the discussion lists and on the item's page straight
+   away; the next build gives it its own prerendered page.
 
 **When someone asks for one**
 
 Anyone can press "Ask for a public discussion" on an item's page, signed in or
-not. The admin page opens with **Waiting for a discussion**: requested items that
-have no discussion yet, most requested first (never who asked). **Start a
-discussion** fills in the form for one. Once a discussion exists for an item (even
-a draft), its requests move to the folded **Requests already covered** list, and
-closed discussions are folded away too.
+not. The admin page lists requested items that have no discussion yet under **People
+asked about**, most requested first (never who asked). **Start a discussion** fills in
+the form for one. Once a discussion exists for an item (even a draft), its requests
+move to the folded list below.
 
 **While it runs**
 
 - Moderate new statements in Pol.is at least daily under the published
   [discussion rules](https://commonhall.org/moderation/):
   accept or reject, never edit.
-- Set the status to **closed** to stop voting; results stay readable. Pol.is's
-  **Report** and **Export** give a shareable report and CSV files.
+- Press **Close** to stop voting; results stay readable. Pol.is's **Report** and
+  **Export** give a shareable report and CSV files.
+- Press **Delete** to remove a discussion for good, such as a test. Its votes and
+  statements live in Pol.is, so delete the conversation there too.
 - Anyone can vote and add statements without an account for now. Set the
   repository variable `PUBLIC_OPEN_PARTICIPATION=false` and redeploy to require
   sign-in and enforce "residents only".

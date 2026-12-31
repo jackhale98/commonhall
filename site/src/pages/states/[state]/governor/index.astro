@@ -43,7 +43,7 @@ const rows = orders.map((o) => ({
     ]
       .filter(Boolean)
       .join(' · ') || undefined,
-  tags: discussed(o.label) ? ['Discussion open'] : undefined,
+  tags: discussed(o.label) ? ['Has a discussion'] : undefined,
   group: o.signed_date?.slice(0, 4) ?? '',
 }));
 ---

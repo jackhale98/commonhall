@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { accountUrl, getClient, getSession, isAdmin } from '../lib/auth';
-import { CITIES, CITY_LIST, cityOf } from '../lib/cities';
-import { hasSupabase } from '../lib/config';
-import { DISCUSSION_COLUMNS, closesAt, easternDay, opensAt, targetHref } from '../lib/discussions';
-import { formatDate, stateName } from '../lib/format';
-import { discussionHref } from '../lib/paths';
+import { CITIES, CITY_LIST } from '../lib/cities';
+import { OPEN_PARTICIPATION, hasSupabase } from '../lib/config';
+import {
+  findStateBill,
+  jurisdictionOf,
+  namesOf,
+  saveProblem,
+  suggestId,
+  targetFromLink,
+  targetKey,
+  type Named,
+  type Target,
+} from '../lib/discussion-admin';
+import { DISCUSSION_COLUMNS, closesAt, easternDay, jurisdictionLabel, opensAt, targetHref } from '../lib/discussions';
+import { count, formatDate, stateName } from '../lib/format';
+import { discussionHref, href } from '../lib/paths';
 import { DISCUSSION_STATES } from '../lib/states';
 import type { Discussion, DiscussionTargetType } from '../lib/types';
+import Loader from './Loader';
 
 interface RequestRow {
   target_type: DiscussionTargetType;
@@ -16,24 +29,6 @@ interface RequestRow {
 }
 
 type Draft = Omit<Discussion, 'created_at'>;
-
-const TYPE_LABEL: Record<DiscussionTargetType, string> = {
-  bill: 'Bill',
-  state_bill: 'State bill',
-  local_matter: 'Boston matter',
-  executive_order: 'Executive order',
-  scotus_case: 'Supreme Court decision',
-  capital_project: 'Capital project',
-  state_order: 'Governor’s order',
-  state_court_case: 'State court decision',
-};
-
-/** Discussions grouped by status; closed ones are folded away. */
-const GROUPS: { status: Discussion['status']; title: string; collapsed: boolean }[] = [
-  { status: 'draft', title: 'Drafts', collapsed: false },
-  { status: 'open', title: 'Open', collapsed: false },
-  { status: 'closed', title: 'Closed', collapsed: true },
-];
 
 const EMPTY: Draft = {
   id: '',
@@ -49,24 +44,107 @@ const EMPTY: Draft = {
   closes_at: null,
 };
 
-/** Maintainers create, open and close discussions here. RLS enforces who may write. */
+const GROUPS: { status: Discussion['status']; title: string; note: string }[] = [
+  { status: 'open', title: 'Open', note: 'Anyone can find these and take part.' },
+  { status: 'draft', title: 'Drafts', note: 'Only maintainers can see these.' },
+  { status: 'closed', title: 'Closed', note: 'Anyone can read the results. Nobody can vote or write.' },
+];
+
+const targetOf = (d: Pick<Discussion, 'target_type' | 'target_id'>): Target | null =>
+  d.target_type && d.target_id ? { type: d.target_type, id: d.target_id } : null;
+
+/** What to do in Pol.is before a draft opens. */
+function PolisSteps() {
+  return (
+    <ol class="admin-steps">
+      <li>Sign in to Pol.is in this browser, then view the draft. That creates its conversation in your account.</li>
+      <li>In Pol.is, turn on strict moderation, so nothing shows until you approve it.</li>
+      <li>Add 6 to 10 starting statements, a few for each side.</li>
+      <li>Come back here and press Open.</li>
+    </ol>
+  );
+}
+
+/** A question that takes the place of a row's buttons until it is answered. */
+function Confirm(props: {
+  title: string;
+  yes: string;
+  danger?: boolean;
+  busy: boolean;
+  onYes: () => void;
+  onNo: () => void;
+  children: ComponentChildren;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  return (
+    <div
+      class={`admin-confirm${props.danger ? ' danger' : ''}`}
+      role="group"
+      aria-label={props.title}
+      tabIndex={-1}
+      ref={box}
+      onKeyDown={(e) => e.key === 'Escape' && !props.busy && props.onNo()}
+    >
+      <p>
+        <strong>{props.title}</strong>
+      </p>
+      {props.children}
+      <div class="cluster">
+        <button type="button" class={props.danger ? 'danger' : 'primary'} disabled={props.busy} onClick={props.onYes}>
+          {props.yes}
+        </button>
+        <button type="button" disabled={props.busy} onClick={props.onNo}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Maintainers create, open, close and delete discussions here. RLS enforces who may write. */
 export default function AdminDiscussions() {
   const [state, setState] = useState<'loading' | 'signed-out' | 'denied' | 'ready' | 'error'>('loading');
   const [rows, setRows] = useState<Discussion[]>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
-  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [followers, setFollowers] = useState<Map<string, number> | null>(null);
+  const [names, setNames] = useState<Map<string, Named>>(new Map());
+  // The form is shut until it is asked for. `editing` is the id being changed, null for a new one.
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [message, setMessage] = useState('');
+  const [asking, setAsking] = useState<{ id: string; about: 'open' | 'delete' } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+  const status = useRef<HTMLParagraphElement>(null);
 
   const refresh = async () => {
     const client = await getClient();
-    const [list, summary] = await Promise.all([
+    const [list, summary, follows] = await Promise.all([
       client.from('discussions').select(DISCUSSION_COLUMNS).order('created_at', { ascending: false }),
       client.rpc('discussion_request_summary'),
+      client.rpc('discussion_follower_counts'),
     ]);
     if (list.error) throw list.error;
-    setRows((list.data ?? []) as Discussion[]);
-    setRequests((summary.data ?? []) as RequestRow[]);
+    const discussions = (list.data ?? []) as Discussion[];
+    const asked = (summary.data ?? []) as RequestRow[];
+    setRows(discussions);
+    setRequests(asked);
+    setFollowers(
+      follows.error
+        ? null
+        : new Map(
+            ((follows.data ?? []) as { discussion_id: string; followers: number }[]).map((f) => [
+              f.discussion_id,
+              f.followers,
+            ]),
+          ),
+    );
+    const targets = [
+      ...discussions.map(targetOf).filter((t): t is Target => t !== null),
+      ...asked.map((r) => ({ type: r.target_type, id: r.target_id })),
+    ];
+    // Names are a help, not a need: the lists show first and fill in.
+    void namesOf(client, targets).then(setNames);
   };
 
   useEffect(() => {
@@ -79,7 +157,7 @@ export default function AdminDiscussions() {
     })().catch(() => setState('error'));
   }, []);
 
-  if (state === 'loading') return <p>Loading…</p>;
+  if (state === 'loading') return <Loader label="Loading discussions" />;
   if (state === 'signed-out') {
     return (
       <p class="notice">
@@ -88,7 +166,107 @@ export default function AdminDiscussions() {
     );
   }
   if (state === 'denied') return <p class="notice">This page is for maintainers. Ask the site owner for access.</p>;
-  if (state === 'error') return <p class="notice error">Couldn’t load discussions.</p>;
+  if (state === 'error') return <p class="notice error">Couldn’t load discussions. Reload to try again.</p>;
+
+  const say = (text: string, bad = false) => {
+    setMessage({ text, bad });
+    // After the lists redraw, so the message is on screen wherever the button was.
+    requestAnimationFrame(() => {
+      status.current?.scrollIntoView({ block: 'center' });
+      status.current?.focus({ preventScroll: true });
+    });
+  };
+
+  /** Run one change, then reload the lists. RLS drops a change quietly, so count what came back. */
+  const change = async (
+    work: (client: Awaited<ReturnType<typeof getClient>>) => PromiseLike<{ data: unknown; error: unknown }>,
+    done: string,
+  ): Promise<boolean> => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const { data, error } = await work(await getClient());
+      if (error) {
+        say(saveProblem(error as { code?: string; message?: string }), true);
+        return false;
+      }
+      if (!Array.isArray(data) || data.length === 0) {
+        say('Nothing changed. It may already be gone, or you may need to sign in again.', true);
+        await refresh().catch(() => undefined);
+        return false;
+      }
+      setAsking(null);
+      await refresh().catch(() => undefined);
+      say(done);
+      return true;
+    } catch {
+      say('That didn’t go through. Check your connection and try again.', true);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setStatus = (d: Discussion, next: Discussion['status']) =>
+    change(
+      (client) => client.from('discussions').update({ status: next }).eq('id', d.id).select('id'),
+      next === 'open' ? `“${d.title}” is open.` : `“${d.title}” is closed. The results stay readable.`,
+    );
+
+  const remove = (d: Discussion) =>
+    change(
+      (client) => client.from('discussions').delete().eq('id', d.id).select('id'),
+      `Deleted “${d.title}”. ${
+        d.status === 'draft'
+          ? 'Nobody else had seen it.'
+          : 'Its page says so now. The site search drops it at the next nightly rebuild.'
+      }`,
+    ).then((ok) => {
+      if (ok && editing === d.id) close();
+    });
+
+  const startNew = (t: Target | null = null) => {
+    setMessage(null);
+    setAsking(null);
+    setEditing(null);
+    setDraft({
+      ...EMPTY,
+      target_type: t?.type ?? null,
+      target_id: t?.id ?? null,
+      jurisdiction: t
+        ? (jurisdictionOf(t) ?? names.get(targetKey(t))?.state ?? EMPTY.jurisdiction)
+        : EMPTY.jurisdiction,
+    });
+  };
+  const edit = (d: Discussion) => {
+    setMessage(null);
+    setAsking(null);
+    setEditing(d.id);
+    setDraft({ ...d });
+  };
+  const close = () => {
+    setDraft(null);
+    setEditing(null);
+  };
+
+  const save = async (d: Draft) => {
+    const row = {
+      ...d,
+      district: CITIES[d.jurisdiction] ? d.district : null,
+      opens_at: d.opens_at || null,
+      closes_at: d.closes_at || null,
+    };
+    const ok = await change(
+      (client) =>
+        editing
+          ? client.from('discussions').update(row).eq('id', editing).select('id')
+          : client.from('discussions').insert(row).select('id'),
+      editing
+        ? `Saved “${d.title}”.${d.status === 'draft' ? '' : ' The discussion’s own page shows the new wording after the next nightly rebuild.'}`
+        : `Saved “${d.title}” as a draft. Set it up in Pol.is, then open it.`,
+    );
+    if (ok) close();
+  };
 
   // A request is covered once any discussion (draft, open or closed) exists for its item.
   const byTarget = new Map(rows.filter((d) => d.target_type).map((d) => [`${d.target_type}:${d.target_id}`, d]));
@@ -98,324 +276,499 @@ export default function AdminDiscussions() {
     .filter((x): x is { r: RequestRow; d: Discussion } => Boolean(x.d));
   const requestCount = (d: Discussion) =>
     requests.find((r) => r.target_type === d.target_type && r.target_id === d.target_id)?.requests ?? 0;
-  const edit = (d: Discussion) => {
-    setEditing(d.id);
-    setDraft({ ...d });
-    window.scrollTo({ top: 0 });
-  };
-  const startFrom = (r: RequestRow) => {
-    setEditing(null);
-    setDraft({
-      ...EMPTY,
-      target_type: r.target_type,
-      target_id: r.target_id,
-      jurisdiction:
-        r.target_type === 'state_bill'
-          ? 'ma'
-          : r.target_type === 'state_order' || r.target_type === 'state_court_case'
-            ? r.target_id.split('-')[0]!
-            : r.target_type === 'local_matter' || r.target_type === 'capital_project'
-              ? (cityOf(r.target_id)?.key ?? 'federal')
-              : 'federal',
-    });
-    window.scrollTo({ top: 0 });
-    // A state bill's id doesn't name its state: look it up (Massachusetts until then).
-    if (r.target_type === 'state_bill') {
-      void getClient()
-        .then((client) => client.from('state_bills').select('state').eq('id', r.target_id).maybeSingle())
-        .then(({ data }) => {
-          const state = (data as { state?: string } | null)?.state?.toLowerCase();
-          if (state) setDraft((d) => (d.target_id === r.target_id ? { ...d, jurisdiction: state } : d));
-        })
-        .catch(() => undefined);
-    }
+  const itemLink = (t: Target) => {
+    const name = names.get(targetKey(t));
+    return (
+      <a href={targetHref(t.type, t.id) ?? '#'}>
+        {name?.label ?? t.id}
+        {name?.title && `: ${name.title}`}
+      </a>
+    );
   };
 
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-  const save = async (e: Event) => {
-    e.preventDefault();
-    setMessage('');
-    const client = await getClient();
-    const row = {
-      ...draft,
-      district: CITIES[draft.jurisdiction] ? draft.district : null,
-      target_id: draft.target_type ? draft.target_id?.trim() || null : null,
-      opens_at: draft.opens_at || null,
-      closes_at: draft.closes_at || null,
-    };
-    const { error } = editing
-      ? await client.from('discussions').update(row).eq('id', editing)
-      : await client.from('discussions').insert(row);
-    if (error) return setMessage(error.message);
-    setMessage(
-      `Saved. ${row.status === 'draft' ? 'Drafts are visible only to maintainers.' : 'It is live now and gets its own prerendered page at the next build.'}`,
+  const row = (d: Discussion) => {
+    const target = targetOf(d);
+    const following = followers?.get(d.id) ?? 0;
+    const facts = [
+      jurisdictionLabel(d),
+      `created ${formatDate(d.created_at)}`,
+      following > 0 && count(following, 'follower'),
+      requestCount(d) > 0 && count(requestCount(d), 'request'),
+      d.opens_at && new Date(d.opens_at) > new Date() && `takes votes from ${formatDate(easternDay(d.opens_at))}`,
+      d.closes_at && d.status !== 'closed' && `stops taking votes after ${formatDate(easternDay(d.closes_at))}`,
+    ].filter(Boolean);
+    const ask = asking?.id === d.id ? asking.about : null;
+    return (
+      <li key={d.id}>
+        <div class="admin-row">
+          <div class="admin-what">
+            <p class="admin-title">{d.title}</p>
+            <p class="small muted">{facts.join(' · ')}</p>
+            {target && <p class="small admin-about">About {itemLink(target)}</p>}
+          </div>
+          <div class="admin-acts">
+            <a
+              class="button"
+              href={d.status === 'draft' ? href(`discussion/?id=${d.id}`) : discussionHref(d.id)}
+              aria-label={`View ${d.title}`}
+            >
+              View
+            </a>
+            <button type="button" disabled={busy} aria-label={`Edit ${d.title}`} onClick={() => edit(d)}>
+              Edit
+            </button>
+            {d.status === 'open' ? (
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Close ${d.title}`}
+                onClick={() => setStatus(d, 'closed')}
+              >
+                Close
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`${d.status === 'draft' ? 'Open' : 'Reopen'} ${d.title}`}
+                aria-expanded={ask === 'open'}
+                onClick={() => setAsking({ id: d.id, about: 'open' })}
+              >
+                {d.status === 'draft' ? 'Open' : 'Reopen'}
+              </button>
+            )}
+            <button
+              type="button"
+              class="danger"
+              disabled={busy}
+              aria-label={`Delete ${d.title}`}
+              aria-expanded={ask === 'delete'}
+              onClick={() => setAsking({ id: d.id, about: 'delete' })}
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+        {ask === 'open' && (
+          <Confirm
+            key="open"
+            title={d.status === 'draft' ? 'Open this to everyone?' : 'Reopen this?'}
+            yes={d.status === 'draft' ? 'Open it' : 'Reopen it'}
+            busy={busy}
+            onYes={() => setStatus(d, 'open')}
+            onNo={() => setAsking(null)}
+          >
+            {d.status === 'draft' ? (
+              <p class="small">
+                It appears on the discussions page straight away
+                {target && ', and people who follow what it is about hear of it'}. Check that its starting statements
+                are in Pol.is first.
+              </p>
+            ) : (
+              <p class="small">People can vote and add statements again.</p>
+            )}
+          </Confirm>
+        )}
+        {ask === 'delete' && (
+          <Confirm
+            key="delete"
+            title="Delete this for good?"
+            yes="Delete it"
+            danger
+            busy={busy}
+            onYes={() => remove(d)}
+            onNo={() => setAsking(null)}
+          >
+            <ul class="small">
+              {followers === null ? (
+                <li>Anyone following it stops following it.</li>
+              ) : (
+                following > 0 && (
+                  <li>
+                    {count(following, 'person follows', 'people follow')} it, and will stop following it without being
+                    told.
+                  </li>
+                )
+              )}
+              {d.status === 'open' && <li>It is open now. To end it but keep the results, close it instead.</li>}
+              <li>
+                Votes and statements are kept by Pol.is, not here. Delete the conversation there too if you want them
+                gone. A new discussion with the same address, <code>{d.id}</code>, would pick that conversation up
+                again.
+              </li>
+            </ul>
+          </Confirm>
+        )}
+      </li>
     );
-    setDraft(EMPTY);
-    setEditing(null);
-    await refresh();
   };
 
   return (
-    <div class="stack">
-      <section>
-        <h2>
-          Waiting for a discussion <span class="muted">({waiting.length})</span>
-        </h2>
-        <p class="small muted">Requested items with no discussion yet, most requested first.</p>
-        {waiting.length === 0 && <p class="muted">Nothing waiting.</p>}
-        <ul class="list">
-          {waiting.map((r) => (
-            <li class="cluster admin-row">
-              <span>
-                <strong>{r.requests}</strong> {r.requests === 1 ? 'request' : 'requests'} ·{' '}
-                <a href={targetHref(r.target_type, r.target_id) ?? '#'}>
-                  {TYPE_LABEL[r.target_type]} {r.target_id}
-                </a>{' '}
-                <span class="small muted">latest {formatDate(r.latest)}</span>
-              </span>
-              <button type="button" class="link-button" onClick={() => startFrom(r)}>
-                Start a discussion
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section>
-        <h2>{editing ? `Edit “${editing}”` : 'New discussion'}</h2>
-        <p class="small muted">
-          Before opening a discussion, create the matching conversation in the Pol.is admin with the same page id, and
-          add the seed statements. Only discussions on the pilot list may be opened without asking the owner.
+    <div class="admin">
+      <div class="admin-top">
+        <p class="muted">
+          {GROUPS.map(({ status: s }) => {
+            const n = rows.filter((d) => d.status === s).length;
+            return s === 'draft' ? count(n, 'draft') : `${n} ${s}`;
+          }).join(' · ')}
+          {waiting.length > 0 && ` · ${count(waiting.length, 'item')} people asked about`}
         </p>
-        <form class="stack admin-form" onSubmit={save}>
-          <div class="field">
-            <label for="d-id">Id (lowercase, hyphens; becomes the URL and the Pol.is page id)</label>
-            <input
-              id="d-id"
-              required
-              pattern="[a-z0-9][a-z0-9-]{2,59}"
-              value={draft.id}
-              disabled={Boolean(editing)}
-              onInput={(e) => set('id', e.currentTarget.value)}
-            />
-          </div>
-          <div class="field">
-            <label for="d-title">Title (a neutral question)</label>
-            <input
-              id="d-title"
-              required
-              maxLength={200}
-              value={draft.title}
-              onInput={(e) => set('title', e.currentTarget.value)}
-            />
-          </div>
-          <div class="field">
-            <label for="d-prompt">Prompt (background and the question, neutral wording)</label>
-            <textarea
-              id="d-prompt"
-              required
-              rows={5}
-              maxLength={2000}
-              value={draft.prompt}
-              onInput={(e) => set('prompt', e.currentTarget.value)}
-            />
-          </div>
-          <div class="cluster">
-            <div class="field">
-              <label for="d-jur">Jurisdiction</label>
-              <select
-                id="d-jur"
-                value={draft.jurisdiction}
-                onChange={(e) => set('jurisdiction', e.currentTarget.value as Draft['jurisdiction'])}
-              >
-                <option value="federal">United States</option>
-                {DISCUSSION_STATES.map((code) => (
-                  <option value={code.toLowerCase()}>{stateName(code)}</option>
-                ))}
-                {CITY_LIST.map((c) => (
-                  <option value={c.key}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-            {CITIES[draft.jurisdiction] && (
-              <div class="field">
-                <label for="d-district">Council district (blank = citywide)</label>
-                <input
-                  id="d-district"
-                  type="number"
-                  min={1}
-                  max={CITIES[draft.jurisdiction]!.districts}
-                  value={draft.district ?? ''}
-                  onInput={(e) => set('district', e.currentTarget.value ? Number(e.currentTarget.value) : null)}
-                />
-              </div>
-            )}
-            <div class="field">
-              <label for="d-status">Status</label>
-              <select
-                id="d-status"
-                value={draft.status}
-                onChange={(e) => set('status', e.currentTarget.value as Draft['status'])}
-              >
-                <option value="draft">Draft</option>
-                <option value="open">Open</option>
-                <option value="closed">Closed</option>
-              </select>
-            </div>
-          </div>
-          <div class="cluster">
-            <div class="field">
-              <label for="d-ttype">About</label>
-              <select
-                id="d-ttype"
-                value={draft.target_type ?? ''}
-                onChange={(e) => set('target_type', (e.currentTarget.value || null) as Draft['target_type'])}
-              >
-                <option value="">Nothing specific</option>
-                <option value="bill">Federal bill</option>
-                <option value="state_bill">State bill</option>
-                <option value="local_matter">Boston council matter</option>
-                <option value="executive_order">Executive order</option>
-                <option value="scotus_case">Supreme Court decision</option>
-                <option value="capital_project">Capital project (Boston id, or worcester-…)</option>
-                <option value="state_order">Governor’s executive order (ma-635, ct-26-3)</option>
-                <option value="state_court_case">State high court decision (ma- and its CourtListener id)</option>
-              </select>
-            </div>
-            {draft.target_type && (
-              <div class="field">
-                <label for="d-tid">
-                  Item id (e.g. 119-hr-1, boston-43547; an order's document number, 2026-20321; a decision's id from its
-                  page address; a capital project's id, CCC25057)
-                </label>
-                <input
-                  id="d-tid"
-                  required
-                  value={draft.target_id ?? ''}
-                  onInput={(e) => set('target_id', e.currentTarget.value)}
-                />
-              </div>
-            )}
-          </div>
-          <div class="cluster">
-            <div class="field">
-              <label for="d-opens">Opens (optional; from midnight Eastern)</label>
-              <input
-                id="d-opens"
-                type="date"
-                value={easternDay(draft.opens_at)}
-                onChange={(e) => set('opens_at', e.currentTarget.value ? opensAt(e.currentTarget.value) : null)}
-              />
-            </div>
-            <div class="field">
-              <label for="d-closes">Closes (optional; through the end of that day, Eastern)</label>
-              <input
-                id="d-closes"
-                type="date"
-                value={easternDay(draft.closes_at)}
-                onChange={(e) => set('closes_at', e.currentTarget.value ? closesAt(e.currentTarget.value) : null)}
-              />
-            </div>
-          </div>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={draft.residency_required}
-              onChange={(e) => set('residency_required', e.currentTarget.checked)}
-            />{' '}
-            Only residents may vote and write (honor system, from the saved address)
-          </label>
-          <div class="cluster">
-            <button type="submit" class="primary">
-              {editing ? 'Save changes' : 'Create'}
-            </button>
-            {editing && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditing(null);
-                  setDraft(EMPTY);
-                }}
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-          {message && <p role="status">{message}</p>}
-        </form>
-      </section>
+        {!draft && (
+          <button type="button" class="primary" onClick={() => startNew()}>
+            New discussion
+          </button>
+        )}
+      </div>
+      <p
+        ref={status}
+        tabIndex={-1}
+        role={message?.bad ? 'alert' : 'status'}
+        class={message ? `notice${message.bad ? ' error' : ''}` : 'visually-hidden'}
+      >
+        {message?.text}
+      </p>
 
-      {GROUPS.map(({ status, title, collapsed }) => {
-        const list = rows.filter((d) => d.status === status);
+      {draft && (
+        <DiscussionForm
+          key={editing ?? `new:${draft.target_id ?? ''}`}
+          initial={draft}
+          isNew={!editing}
+          taken={rows.map((d) => d.id)}
+          names={names}
+          busy={busy}
+          onSave={save}
+          onCancel={close}
+        />
+      )}
+
+      {GROUPS.map(({ status: s, title, note }) => {
+        const list = rows.filter((d) => d.status === s);
         if (list.length === 0) return null;
-        const items = (
-          <ul class="list">
-            {list.map((d) => (
-              <li class="cluster admin-row">
-                <span>
-                  <a href={discussionHref(d.id)}>{d.title}</a>{' '}
-                  <span class="small muted">
-                    ({d.id}
-                    {d.target_type && `, about ${TYPE_LABEL[d.target_type]} ${d.target_id}`}
-                    {requestCount(d) > 0 && `, ${requestCount(d)} requested`}, created {formatDate(d.created_at)})
-                  </span>
-                </span>
-                <button type="button" class="link-button" onClick={() => edit(d)}>
-                  Edit
-                </button>
-              </li>
-            ))}
-          </ul>
-        );
         return (
-          <section>
-            {collapsed ? (
-              <details>
-                <summary>
-                  <h2 class="inline-h">
-                    {title} <span class="muted">({list.length})</span>
-                  </h2>
-                </summary>
-                {items}
+          <section aria-labelledby={`${s}-h`}>
+            <div class="section-head">
+              <h2 id={`${s}-h`}>
+                {title} <span class="muted">{list.length}</span>
+              </h2>
+              <p class="small muted">{note}</p>
+            </div>
+            {s === 'draft' && (
+              <details class="admin-help">
+                <summary>Before you open one: setting it up in Pol.is</summary>
+                <PolisSteps />
               </details>
-            ) : (
-              <>
-                <h2>
-                  {title} <span class="muted">({list.length})</span>
-                </h2>
-                {items}
-              </>
             )}
+            <ul class="list">{list.map(row)}</ul>
           </section>
         );
       })}
+      {rows.length === 0 && !draft && <p class="muted">No discussions yet.</p>}
 
-      {covered.length > 0 && (
-        <section>
-          <details>
-            <summary>
-              <h2 class="inline-h">
-                Requests already covered <span class="muted">({covered.length})</span>
-              </h2>
-            </summary>
+      <section aria-labelledby="asked-h">
+        <div class="section-head">
+          <h2 id="asked-h">
+            People asked about <span class="muted">{waiting.length}</span>
+          </h2>
+          <p class="small muted">Nothing here has a discussion yet. Most asked first.</p>
+        </div>
+        {waiting.length === 0 ? (
+          <p class="muted">Nobody is waiting.</p>
+        ) : (
+          <ul class="list">
+            {waiting.map((r) => {
+              const t = { type: r.target_type, id: r.target_id };
+              return (
+                <li key={targetKey(t)}>
+                  <div class="admin-row">
+                    <div class="admin-what">
+                      <p class="admin-about">{itemLink(t)}</p>
+                      <p class="small muted">
+                        {count(r.requests, 'request')} · latest {formatDate(r.latest)}
+                      </p>
+                    </div>
+                    <div class="admin-acts">
+                      <button type="button" onClick={() => startNew(t)}>
+                        Start a discussion
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {covered.length > 0 && (
+          <details class="admin-help">
+            <summary>{count(covered.length, 'request')} already answered with a discussion</summary>
             <ul class="list">
               {covered.map(({ r, d }) => (
-                <li class="cluster admin-row">
-                  <span>
-                    <strong>{r.requests}</strong> ·{' '}
-                    <a href={targetHref(r.target_type, r.target_id) ?? '#'}>
-                      {TYPE_LABEL[r.target_type]} {r.target_id}
-                    </a>{' '}
-                    <span class="small muted">
-                      → <a href={discussionHref(d.id)}>{d.title}</a> ({d.status})
-                    </span>
-                  </span>
+                <li>
+                  <p class="admin-about">{itemLink({ type: r.target_type, id: r.target_id })}</p>
+                  <p class="small muted">
+                    {count(r.requests, 'request')} · {d.title} ({d.status})
+                  </p>
                 </li>
               ))}
             </ul>
           </details>
-        </section>
-      )}
+        )}
+      </section>
     </div>
+  );
+}
+
+function DiscussionForm(props: {
+  initial: Draft;
+  isNew: boolean;
+  taken: string[];
+  names: Map<string, Named>;
+  busy: boolean;
+  onSave: (d: Draft) => void;
+  onCancel: () => void;
+}) {
+  const { isNew, taken } = props;
+  const [d, setD] = useState<Draft>(props.initial);
+  // The address follows the title until someone writes their own.
+  const [ownId, setOwnId] = useState(false);
+  const [link, setLink] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [found, setFound] = useState<Named | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.scrollIntoView({ block: 'start' });
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((now) => ({ ...now, [key]: value }));
+  const target = targetOf(d);
+  const name = found ?? (target ? props.names.get(targetKey(target)) : undefined);
+  const badDates = Boolean(d.opens_at && d.closes_at && d.closes_at <= d.opens_at);
+  const idTaken = isNew && taken.includes(d.id);
+
+  const readLink = async (value: string) => {
+    setLink(value);
+    setLinkError('');
+    if (!value.trim()) return;
+    const read = targetFromLink(value, window.location.origin);
+    if (!read) {
+      return setLinkError(
+        'That isn’t the page of something you can discuss. Copy the address of a bill, order, court decision, council matter or city project on this site.',
+      );
+    }
+    try {
+      const client = await getClient();
+      const t = read.type === 'state_bill_page' ? await findStateBill(client, read) : read;
+      if (!t) return setLinkError('We don’t have that state bill.');
+      const looked = (await namesOf(client, [t])).get(targetKey(t)) ?? null;
+      setFound(looked);
+      setLink('');
+      setD((now) => ({
+        ...now,
+        target_type: t.type,
+        target_id: t.id,
+        jurisdiction: jurisdictionOf(t) ?? looked?.state ?? now.jurisdiction,
+        district: null,
+      }));
+    } catch {
+      setLinkError('Couldn’t look that up. Check your connection and paste it again.');
+    }
+  };
+
+  return (
+    <section class="admin-form" aria-labelledby="form-h">
+      <h2 id="form-h" tabIndex={-1} ref={heading}>
+        {isNew ? 'New discussion' : 'Edit discussion'}
+      </h2>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!badDates && !idTaken && !link.trim()) props.onSave(d);
+        }}
+      >
+        <div class="field">
+          <label for="d-link">What is it about?</label>
+          {target ? (
+            <p class="admin-target">
+              <span>
+                <a href={targetHref(target.type, target.id) ?? '#'} target="_blank" rel="noopener">
+                  {name?.label ?? target.id}
+                  {name?.title && `: ${name.title}`}
+                </a>
+              </span>
+              <button
+                type="button"
+                class="link-button"
+                onClick={() => {
+                  setFound(null);
+                  setD((now) => ({ ...now, target_type: null, target_id: null }));
+                }}
+              >
+                Change
+              </button>
+            </p>
+          ) : (
+            <>
+              <input
+                id="d-link"
+                type="text"
+                inputMode="url"
+                autocomplete="off"
+                placeholder="https://commonhall.org/bills/119/hr/227/"
+                value={link}
+                aria-describedby="d-link-help"
+                aria-invalid={Boolean(linkError)}
+                onInput={(e) => void readLink(e.currentTarget.value)}
+              />
+              <p id="d-link-help" class={`small ${linkError ? 'error' : 'muted'}`} aria-live="polite">
+                {linkError ||
+                  'Paste the address of its page on this site. Leave it empty if it isn’t about one bill, order or case.'}
+              </p>
+            </>
+          )}
+        </div>
+        <div class="field">
+          <label for="d-title">Question</label>
+          <input
+            id="d-title"
+            type="text"
+            required
+            minLength={3}
+            maxLength={200}
+            placeholder="Should Boston cap rent increases?"
+            aria-describedby="d-title-help"
+            value={d.title}
+            onInput={(e) => {
+              const title = e.currentTarget.value;
+              setD((now) => ({ ...now, title, id: isNew && !ownId ? suggestId(title, taken) : now.id }));
+            }}
+          />
+          <p id="d-title-help" class="small muted">
+            Neutral wording that either side would accept.
+          </p>
+        </div>
+        <div class="field">
+          <label for="d-prompt">Background</label>
+          <textarea
+            id="d-prompt"
+            required
+            rows={7}
+            minLength={10}
+            maxLength={2000}
+            aria-describedby="d-prompt-help"
+            value={d.prompt}
+            onInput={(e) => set('prompt', e.currentTarget.value)}
+          />
+          <p id="d-prompt-help" class="small muted">
+            What is being decided and where it stands, then the question again.{' '}
+            {(2000 - d.prompt.length).toLocaleString()} characters left.
+          </p>
+        </div>
+        <div class="admin-pair">
+          <div class="field">
+            <label for="d-jur">Who decides it</label>
+            <select
+              id="d-jur"
+              value={d.jurisdiction}
+              onChange={(e) => set('jurisdiction', e.currentTarget.value as Draft['jurisdiction'])}
+            >
+              <option value="federal">United States</option>
+              {DISCUSSION_STATES.map((code) => (
+                <option value={code.toLowerCase()}>{stateName(code)}</option>
+              ))}
+              {CITY_LIST.map((c) => (
+                <option value={c.key}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+          {CITIES[d.jurisdiction] && CITIES[d.jurisdiction]!.districts > 0 && (
+            <div class="field">
+              <label for="d-district">Council district (optional)</label>
+              <input
+                id="d-district"
+                type="number"
+                min={1}
+                max={CITIES[d.jurisdiction]!.districts}
+                placeholder="Whole city"
+                value={d.district ?? ''}
+                onInput={(e) => set('district', e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+              />
+            </div>
+          )}
+        </div>
+        <div class="admin-pair">
+          <div class="field">
+            <label for="d-opens">First day (optional)</label>
+            <input
+              id="d-opens"
+              type="date"
+              value={easternDay(d.opens_at)}
+              onChange={(e) => set('opens_at', e.currentTarget.value ? opensAt(e.currentTarget.value) : null)}
+            />
+          </div>
+          <div class="field">
+            <label for="d-closes">Last day (optional)</label>
+            <input
+              id="d-closes"
+              type="date"
+              value={easternDay(d.closes_at)}
+              aria-invalid={badDates}
+              aria-describedby="d-closes-help"
+              onChange={(e) => set('closes_at', e.currentTarget.value ? closesAt(e.currentTarget.value) : null)}
+            />
+          </div>
+        </div>
+        <p id="d-closes-help" class={`small ${badDates ? 'error' : 'muted'}`} aria-live="polite">
+          {badDates ? 'The last day has to come after the first.' : 'Votes are taken on both days, Eastern time.'}
+        </p>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={d.residency_required}
+            onChange={(e) => set('residency_required', e.currentTarget.checked)}
+          />{' '}
+          {OPEN_PARTICIPATION
+            ? 'Ask that only residents take part (a request on the page, not a check)'
+            : 'Only residents can take part (from the address they saved)'}
+        </label>
+        <div class="field">
+          <label for="d-id">Page address</label>
+          <div class="admin-address">
+            <span class="muted" aria-hidden="true">
+              /discussions/
+            </span>
+            <input
+              id="d-id"
+              type="text"
+              required
+              pattern="[a-z0-9][a-z0-9\-]{2,59}"
+              title="3 to 60 lowercase letters, numbers and hyphens"
+              value={d.id}
+              disabled={!isNew}
+              aria-invalid={idTaken}
+              aria-describedby="d-id-help"
+              onInput={(e) => {
+                setOwnId(e.currentTarget.value !== '');
+                set('id', e.currentTarget.value);
+              }}
+            />
+          </div>
+          <p id="d-id-help" class={`small ${idTaken ? 'error' : 'muted'}`} aria-live="polite">
+            {idTaken
+              ? 'Another discussion has this address.'
+              : isNew
+                ? 'Made from the question. It is also the Pol.is page id, so it can’t change later.'
+                : 'This can’t change: it is also the Pol.is page id.'}
+          </p>
+        </div>
+        <div class="cluster">
+          <button type="submit" class="primary" disabled={props.busy}>
+            {isNew ? 'Save as a draft' : 'Save changes'}
+          </button>
+          <button type="button" disabled={props.busy} onClick={props.onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

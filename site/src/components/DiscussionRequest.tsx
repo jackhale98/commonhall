@@ -3,12 +3,15 @@ import { getSession, hasRequestedDiscussion, hasStoredSession, setDiscussionRequ
 import { hasSupabase } from '../lib/config';
 import { discussionHref } from '../lib/paths';
 import { rpc } from '../lib/rest';
-import type { DiscussionTargetType } from '../lib/types';
+import type { Discussion, DiscussionTargetType } from '../lib/types';
 
 interface Props {
   targetType: DiscussionTargetType;
   targetId: string;
+  /** The item's discussion as of the last site build. */
+  built?: Known;
 }
+type Known = Pick<Discussion, 'id' | 'title' | 'status'>;
 
 const CLIENT_KEY = 'civic.request-client';
 
@@ -31,22 +34,23 @@ function browserId(): string | null {
  * Signed-in users' requests are tied to their account; signed-out visitors'
  * to a random per-browser id.
  */
-export default function DiscussionRequest({ targetType, targetId }: Props) {
+export default function DiscussionRequest({ targetType, targetId, built }: Props) {
   const [count, setCount] = useState<number | null>(null);
   const [mine, setMine] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // A discussion opened since the last site build.
-  const [live, setLive] = useState<{ id: string; title: string; status: string } | null>(null);
+  // The discussion now: one can be opened, closed or deleted after the site was built.
+  const [live, setLive] = useState<Known | null>(built ?? null);
 
   useEffect(() => {
     if (!hasSupabase) return;
     // One call: any discussion opened since the build, the count, and (signed out) whether this browser asked.
     const signedIn = hasStoredSession();
-    rpc<{ count: number; mine: boolean | null; discussion: { id: string; title: string; status: string } | null }>(
-      'discussion_request_state',
-      { p_target_type: targetType, p_target_id: targetId, p_client_id: signedIn ? null : browserId() },
-    )
+    rpc<{ count: number; mine: boolean | null; discussion: Known | null }>('discussion_request_state', {
+      p_target_type: targetType,
+      p_target_id: targetId,
+      p_client_id: signedIn ? null : browserId(),
+    })
       .then((state) => {
         setLive(state.discussion);
         setCount(state.count);
@@ -60,7 +64,7 @@ export default function DiscussionRequest({ targetType, targetId }: Props) {
         .catch(() => setMine(false));
   }, [targetType, targetId]);
 
-  if (!hasSupabase) return null;
+  if (!hasSupabase && !live) return null;
 
   const toggle = async () => {
     setBusy(true);

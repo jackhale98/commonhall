@@ -18,7 +18,8 @@ const linkLabel = targetLabel(d.target_type, d.target_id);
 <article>
   <header class="page-head">
     <p class="eyebrow">
-      Discussion · {jurisdictionLabel(d)} · {d.status === 'open' ? 'Open' : 'Closed'}
+      Discussion · {jurisdictionLabel(d)} ·{' '}
+      <span data-discussion-status>{d.status === 'open' ? 'Open' : 'Closed'}</span>
     </p>
     <h1>{d.title}</h1>
     {paragraphs(d.prompt).map((p) => (
@@ -39,12 +40,13 @@ const linkLabel = targetLabel(d.target_type, d.target_id);
       {d.residency_required && <span>Open to residents of {jurisdictionLabel(d)}</span>}
     </p>
   </header>
-  <div class="cluster" style="margin: 1rem 0">
+  <div class="discussion-follow" data-discussion-follow>
     <FollowButton client:load targetType="discussion" targetId={d.id} label={d.title} />
   </div>
   <div class="panel polis-panel">
     <PolisDiscussion
       client:only="preact"
+      built
       id={d.id}
       title={d.title}
       status={d.status}

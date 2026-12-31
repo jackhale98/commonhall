@@ -1,8 +1,8 @@
 ---
 import { RES_PUBLICA_URL } from '../lib/respublica';
 import BillListItem from '../components/BillListItem';
-import DiscussionCard from '../components/DiscussionCard.astro';
 import FeedView from '../components/FeedView';
+import HomeDiscussions from '../components/HomeDiscussions';
 import FindMyReps from '../components/FindMyReps';
 import YourArea from '../components/YourArea';
 import CongressNote from '../components/CongressNote.astro';
@@ -52,7 +52,6 @@ const voteTitle =
     ? [latestVote.bill, latestVote.subject].filter(Boolean).join(': ')
     : (latestVote.question ?? 'Roll-call vote'));
 const needed = thresholdNote(latestVote?.majority_requirement);
-const openDiscussions = discussions.filter((d) => d.status === 'open');
 const today = new Date().toISOString().slice(0, 10);
 // The soonest full council meeting in any city we cover.
 const nextMeeting = meetings
@@ -117,6 +116,8 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
     </div>
   </section>
 
+  <HomeDiscussions client:load initial={discussions.filter((d) => d.status === 'open').slice(0, 3)} />
+
   <section class="also-new" aria-labelledby="also-h">
     <h2 id="also-h">Also new</h2>
     <div class="also-grid">
@@ -174,13 +175,6 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
           <strong>Next council meeting{nextMeeting.time ? ` at ${nextMeeting.time}` : ''}</strong>
         </a>
       )}
-      {openDiscussions[0] && (
-        <a class="new-item" href={href(`discussions/${openDiscussions[0].id}/`)}>
-          <span class="new-kind">Open discussion</span>
-          <strong>{openDiscussions[0].title}</strong>
-          <span class="new-meta">Add your voice</span>
-        </a>
-      )}
     </div>
   </section>
 
@@ -213,32 +207,6 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
       </ul>
     ) : (
       <p class="muted">No bills loaded yet.</p>
-    )}
-  </section>
-  <section class="discuss-band" aria-labelledby="disc-h">
-    <div class="discuss-intro">
-      <h2 id="disc-h">Have your say, and see where people agree</h2>
-      <ol class="steps">
-        <li>
-          <strong>Vote</strong> agree or disagree on short statements.
-        </li>
-        <li>
-          <strong>Add</strong> your own point of view in a sentence.
-        </li>
-        <li>
-          <strong>See</strong> where opinion divides and where it comes together.
-        </li>
-      </ol>
-      <a class="button primary" href={href('discussions/')}>
-        Browse discussions
-      </a>
-    </div>
-    {openDiscussions.length > 1 && (
-      <ul class="list discuss-list">
-        {openDiscussions.slice(1, 4).map((d) => (
-          <DiscussionCard discussion={d} />
-        ))}
-      </ul>
     )}
   </section>
   <section class="library-band" aria-labelledby="library-h">
@@ -437,28 +405,6 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
   :global(html[data-area]) .reps-pitch {
     display: none;
   }
-  .discuss-band {
-    display: grid;
-    gap: var(--space-5) var(--space-7);
-    align-items: start;
-    margin: var(--space-7) calc(50% - 50vw) 0;
-    padding: var(--space-7) max(var(--space-4), calc(50vw - var(--page) / 2 + var(--space-4)));
-    background: var(--bg-subtle);
-  }
-  .discuss-band h2 {
-    margin-top: 0;
-  }
-  @media (min-width: 60rem) {
-    .discuss-band {
-      grid-template-columns: 1fr 1.3fr;
-    }
-  }
-  .steps {
-    display: grid;
-    gap: var(--space-2);
-    margin: 0 0 var(--space-5);
-    padding-left: 1.2rem;
-  }
   .library-band {
     display: grid;
     gap: var(--space-3) var(--space-6);
@@ -490,17 +436,9 @@ const recentCaseOutcome = recentCase && outcomes.get(recentCase.cluster_id);
     :global(html[data-area]) .hall .lede {
       display: none;
     }
-    /* Fewer bills and discussions, so the page doesn't scroll forever. */
-    .moving > :global(li:nth-child(n + 4)),
-    .discuss-list :global(li:nth-child(n + 3)),
-    .steps {
+    /* Fewer bills, so the page doesn't scroll forever. */
+    .moving > :global(li:nth-child(n + 4)) {
       display: none;
-    }
-    .discuss-list :global(.small) {
-      display: -webkit-box;
-      -webkit-line-clamp: 3;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
     }
   }
 </style>

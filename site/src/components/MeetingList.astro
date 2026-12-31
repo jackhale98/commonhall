@@ -1,19 +1,21 @@
 ---
+import { loadCommittees } from '../lib/build-data';
 import type { CommitteeMeeting } from '../lib/committees';
 import { meetingRow } from '../lib/meetings';
 import MeetingItem from './MeetingItem';
 
 interface Props {
   meetings: CommitteeMeeting[];
-  /** Hide committee names (on a committee's own page). */
-  hideCommittees?: boolean;
+  /** The committee whose page this is: its own name isn't repeated, only its subcommittees'. */
+  within?: string;
 }
 
-const { meetings, hideCommittees = false } = Astro.props;
+const { meetings, within } = Astro.props;
+const known = new Map([...(await loadCommittees())].map(([code, c]) => [code, { ...c, parent: c.parent_code }]));
 ---
 
 <ul class="list meeting-list">
   {meetings.map((m) => (
-    <MeetingItem m={meetingRow(m)} hideCommittees={hideCommittees} />
+    <MeetingItem m={meetingRow(m)} known={known} within={within} />
   ))}
 </ul>

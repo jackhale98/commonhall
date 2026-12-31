@@ -3,12 +3,14 @@ import { accountUrl, hasStoredSession, polisProfile, type PolisProfile } from '.
 import { DEMO, OPEN_PARTICIPATION, POLIS_ORIGIN, POLIS_SITE_ID, hasSupabase } from '../lib/config';
 import { isAcceptingInput, jurisdictionLabel, meetsResidency } from '../lib/discussions';
 import { href } from '../lib/paths';
+import { select } from '../lib/rest';
 import type { Discussion } from '../lib/types';
 
 type Props = Pick<
   Discussion,
   'id' | 'title' | 'status' | 'jurisdiction' | 'district' | 'residency_required' | 'opens_at' | 'closes_at'
 >;
+type Timing = Pick<Discussion, 'status' | 'opens_at' | 'closes_at'>;
 
 type Viewer =
   { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'signed-in'; profile: PolisProfile } | { kind: 'error' };
@@ -26,7 +28,24 @@ const enabled = Boolean(POLIS_SITE_ID);
 // anyone may vote and write, and no user identifier exists to send.
 const preview = DEMO;
 
-export default function PolisDiscussion(props: Props) {
+export default function PolisDiscussion({ built = false, ...given }: Props & { built?: boolean }) {
+  // A prerendered page is up to a day old. Ask whether the discussion has since been closed
+  // or deleted before loading Pol.is, which would start a new conversation for a deleted one.
+  const [now, setNow] = useState<Timing | 'checking' | 'gone'>(built && hasSupabase ? 'checking' : given);
+  useEffect(() => {
+    if (now !== 'checking') return;
+    select<Timing>('discussions', { id: `eq.${given.id}`, select: 'status,opens_at,closes_at' })
+      .then(([row]) => setNow(row ?? 'gone'))
+      .catch(() => setNow(given));
+  }, []);
+  const props: Props = { ...given, ...(typeof now === 'object' ? now : {}) };
+  useEffect(() => {
+    if (!built || now === 'checking') return;
+    const label = document.querySelector('[data-discussion-status]');
+    if (label) label.textContent = now === 'gone' ? 'Removed' : now.status === 'open' ? 'Open' : 'Closed';
+    document.querySelector<HTMLElement>('[data-discussion-follow]')?.toggleAttribute('hidden', now === 'gone');
+  }, [now]);
+
   const [viewer, setViewer] = useState<Viewer>({ kind: 'loading' });
   const [failed, setFailed] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -45,7 +64,7 @@ export default function PolisDiscussion(props: Props) {
   const canParticipate = open && (preview || OPEN_PARTICIPATION || (profile !== null && resident));
 
   useEffect(() => {
-    if (!enabled || viewer.kind === 'loading' || !container.current) return;
+    if (!enabled || typeof now === 'string' || viewer.kind === 'loading' || !container.current) return;
     // The same address Pol.is's embed.js builds: /{site_id}/{page_id}, with the options as a query.
     const params: Record<string, string> = {
       parent_url: `${window.location.origin}${window.location.pathname}`,
@@ -89,7 +108,7 @@ export default function PolisDiscussion(props: Props) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [viewer.kind, canParticipate, profile?.xid, props.id, props.title]);
+  }, [typeof now, viewer.kind, canParticipate, profile?.xid, props.id, props.title]);
 
   const notice = (() => {
     if (!open)
@@ -104,6 +123,15 @@ export default function PolisDiscussion(props: Props) {
     if (!resident) return 'not-resident';
     return null;
   })();
+
+  if (now === 'gone') {
+    return (
+      <p class="notice">
+        This discussion has been removed. See the <a href={href('discussions/')}>discussions that are open</a>.
+      </p>
+    );
+  }
+  if (now === 'checking') return <div class="discussion-embed" />;
 
   return (
     <div class="discussion-embed">

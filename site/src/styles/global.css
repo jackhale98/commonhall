@@ -1173,13 +1173,136 @@ button.danger {
   margin: var(--space-4) 0;
   min-height: 200px;
 }
-.admin-form textarea,
-.admin-form input:not([type='checkbox']),
-.admin-form select {
-  width: 100%;
+.discussion-follow {
+  margin: var(--space-4) 0;
+}
+
+/* The maintainers' page: each discussion's facts on the left, what can be done to it on the right. */
+.admin-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+  align-items: center;
+}
+.admin-top p {
+  margin: 0;
+}
+.admin .section-head {
+  align-items: baseline;
+}
+.admin .section-head p {
+  margin: 0;
 }
 .admin-row {
+  display: grid;
+  gap: var(--space-3) var(--space-5);
+}
+.admin-what p {
+  margin: 0 0 var(--space-1);
+}
+.admin-title {
+  font-family: var(--font-heading);
+  font-size: var(--step-1);
+  font-weight: 560;
+  line-height: 1.3;
+}
+.admin-about {
+  overflow-wrap: anywhere;
+}
+.admin-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: start;
+}
+@media (min-width: 60rem) {
+  .admin-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+.admin-confirm {
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  border-left: 3px solid var(--brand);
+  background: var(--bg-subtle);
+}
+.admin-confirm.danger {
+  border-left-color: var(--danger);
+}
+.admin-confirm:focus {
+  outline: none;
+}
+.admin-confirm p,
+.admin-confirm ul {
+  margin: 0 0 var(--space-3);
+  max-width: var(--measure);
+}
+.admin-confirm ul {
+  padding-left: 1.1rem;
+}
+.admin-confirm button.danger {
+  background: var(--danger);
+  color: var(--bg);
+}
+.admin-help {
+  margin-bottom: var(--space-4);
+}
+.admin-help > summary {
+  width: fit-content;
+  padding-block: 0.7rem;
+  cursor: pointer;
+  color: var(--link);
+  font-weight: 600;
+  font-size: var(--step--1);
+}
+.admin-steps {
+  max-width: var(--measure);
+  margin: 0;
+  padding-left: 1.3rem;
+  display: grid;
+  gap: var(--space-2);
+}
+.admin-form form {
+  max-width: 44rem;
+}
+.admin-form h2:focus {
+  outline: none;
+}
+.admin-form .field p {
+  margin: 0;
+}
+.admin-form .error {
+  color: var(--danger);
+}
+.admin-form .check {
+  margin-bottom: var(--space-4);
+}
+.admin-form p.small {
+  margin: 0 0 var(--space-3);
+}
+.admin-pair {
+  display: grid;
+  gap: 0 var(--space-4);
+}
+@media (min-width: 40.0625rem) {
+  .admin-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.admin-target {
+  display: flex;
+  gap: var(--space-4);
   justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-subtle);
+}
+.admin-address {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
 }
 
 /* ---- Charts ------------------------------------------------------------------ */
@@ -1782,7 +1905,6 @@ nav[aria-label='Breadcrumb'] {
   color: var(--text);
   border-color: var(--border-strong);
 }
-.search-kbd,
 .palette kbd {
   font: 600 0.7rem var(--font-sans);
   padding: 0.15rem 0.4rem;
@@ -1790,15 +1912,14 @@ nav[aria-label='Breadcrumb'] {
   border: 1px solid var(--border);
   color: var(--text-muted);
 }
-/* The full search box only where the whole menu fits beside it. */
-@media (max-width: 89.99rem) {
+/* The word only where the whole menu fits beside it. */
+@media (max-width: 79.99rem) {
   .search-trigger {
     width: 44px;
     padding: 0;
     justify-content: center;
   }
-  .search-trigger-label,
-  .search-kbd {
+  .search-trigger-label {
     display: none;
   }
 }
@@ -2127,6 +2248,49 @@ nav[aria-label='Breadcrumb'] {
   flex-direction: column;
 }
 
+/* The home page's discussions. Joined to the green room above it, so it is on the first or second screen. */
+.discuss-band {
+  display: grid;
+  gap: var(--space-4) var(--space-7);
+  align-items: start;
+  margin: calc(-1 * var(--space-7)) calc(50% - 50vw) var(--space-7);
+  padding: var(--space-6) max(var(--space-4), calc(50vw - var(--page) / 2 + var(--space-4)));
+  background: var(--bg-subtle);
+}
+.discuss-band h2 {
+  margin: 0 0 var(--space-2);
+}
+.discuss-band .discuss-intro p {
+  max-width: 38rem;
+  color: var(--text-muted);
+}
+.discuss-list .bill-item > .small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (min-width: 60rem) {
+  .discuss-band:not(.is-quiet) {
+    grid-template-columns: 1fr 1.9fr;
+  }
+  /* Nothing open: one short row. */
+  .discuss-band.is-quiet .discuss-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 var(--space-6);
+    align-items: center;
+  }
+  .discuss-band.is-quiet .discuss-intro p {
+    grid-column: 1;
+    margin: 0;
+  }
+  .discuss-band.is-quiet .discuss-intro .button {
+    grid-area: 1 / 2 / span 2 / 3;
+  }
+}
+
 .polis-panel .discussion-embed {
   margin: 0;
 }
@@ -2402,6 +2566,7 @@ summary:has(.inline-h) {
 .committee-explorer .explorer-filters input,
 .committee-explorer .explorer-filters select {
   width: 100%;
+  min-height: 44px;
   min-width: 0;
 }
 .explorer-chips {
@@ -2414,16 +2579,100 @@ summary:has(.inline-h) {
 .explorer-chips .type-chips {
   margin: 0;
 }
-.committee-grid {
+/* Every committee: name, chair and counts in columns, subcommittees folded under each. */
+.directory-head,
+.directory-row {
+  display: grid;
+  gap: 0 var(--space-4);
+  align-items: baseline;
+}
+.directory-head {
+  margin-top: var(--space-6);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.directory-head h3 {
+  margin: 0;
+  color: var(--text);
+}
+.directory-list {
   list-style: none;
+  margin: 0;
   padding: 0;
 }
-.committee-grid p {
-  margin: var(--space-1) 0 0;
+.directory-list > li {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
 }
-.committee-name {
+.directory-name {
   font-weight: 650;
-  font-size: var(--step-1);
+}
+.directory-chair,
+.directory-n {
+  font-size: var(--step--1);
+}
+.directory-n {
+  font-variant-numeric: tabular-nums;
+}
+.directory-list summary {
+  width: fit-content;
+  padding-block: 0.35rem;
+  cursor: pointer;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.directory-list summary:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.directory-subs {
+  list-style: none;
+  margin: 0 0 var(--space-2);
+  padding: 0 0 0 var(--space-4);
+  border-left: 2px solid var(--border);
+  font-size: var(--step--1);
+}
+.directory-subs a {
+  display: inline-block;
+  padding-block: 0.3rem;
+}
+@media (max-width: 47.99rem) {
+  .directory-head > span {
+    display: none;
+  }
+  .directory-row {
+    grid-template-columns: auto 1fr;
+  }
+  .directory-name,
+  .directory-chair {
+    grid-column: 1 / -1;
+  }
+  .directory-n {
+    color: var(--text-muted);
+  }
+}
+@media (min-width: 48rem) {
+  .directory-head,
+  .directory-row {
+    grid-template-columns: minmax(0, 1fr) 14rem 5rem 5rem;
+  }
+  .directory-head > span:nth-last-child(-n + 2),
+  .directory-n {
+    text-align: right;
+  }
+  /* The column says what the number is. */
+  .directory-n > span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .directory-subs {
+    columns: 2;
+  }
 }
 
 /* Compact councilor list (Boston). */
@@ -3733,25 +3982,40 @@ button .ch-loader,
   gap: var(--space-2);
 }
 
-/* Links to a long page's sections, as chips under its header (member pages, the Budget page). */
+/* Links to a long page's sections, pinned under the header (member pages, Budget, Committees). */
 .page-jumps {
+  position: sticky;
+  top: 64px;
+  z-index: 10;
   display: flex;
-  flex-wrap: wrap;
   gap: 0 var(--space-5);
-  margin: 0 0 var(--space-5);
+  margin: 0 calc(-1 * var(--space-4)) var(--space-5);
+  padding-inline: var(--space-4);
   border-block: 1px solid var(--border);
+  background: var(--bg);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .page-jumps a {
+  flex: none;
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  color: var(--link);
+  color: var(--text-muted);
   font-size: var(--step--1);
   font-weight: 600;
   text-decoration: none;
 }
 .page-jumps a:hover {
-  text-decoration: underline;
+  color: var(--text);
+}
+.page-jumps a[aria-current] {
+  color: var(--text);
+  box-shadow: inset 0 -3px 0 var(--you);
+}
+html:has(.page-jumps) {
+  scroll-behavior: smooth;
+  scroll-padding-top: 8rem;
 }
 
 /* Amounts in columns: names left, money right in even figures (the Budget page, state Congress tabs). */
@@ -3842,4 +4106,77 @@ span.source-note::before {
   gap: var(--space-3);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
+}
+
+/*
+ * Wide screens: each section starts under its own line with room above it, so a page can be
+ * read by its headings. Small screens keep the tighter spacing, where one section fills the
+ * screen anyway. Sections with their own frame (.panel, .card, coloured bands) are left alone.
+ */
+@media (min-width: 64rem) {
+  main
+    section:where(:not(section section, .panel, .card, .hall, .discuss-band, .library-band))
+    > :is(h2, .section-head):first-child:where(:not(.visually-hidden)) {
+    margin: 3.5rem 0 var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 2px solid var(--rule);
+  }
+  main
+    section:where(:not(section section, .panel, .card))
+    > :is(h2.h-small, .section-head:has(h2.h-small)):first-child {
+    margin: 2.75rem 0 var(--space-3);
+    padding-top: var(--space-3);
+    border-top-width: 1px;
+  }
+  /* That line is the section's: the list or figure under the heading doesn't need another. */
+  main section > :is(h2, .section-head):first-child + :is(.panel, .list) {
+    border-top: 0;
+    padding-top: 0;
+  }
+  /* The first section of a column starts level with the column beside it. */
+  main div > section:first-child > :is(h2, .section-head, h2.h-small):first-child {
+    margin-top: 0;
+  }
+
+  /* Pages read from top to bottom (a bill, a council matter): headings in the margin, text beside them. */
+  .reading > section:has(> h2:first-child:not(.h-small)) {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    column-gap: var(--space-6);
+    margin-top: 3rem;
+    padding-top: var(--space-4);
+    border-top: 2px solid var(--rule);
+  }
+  .reading > section > h2:first-child:not(.h-small) {
+    grid-row: 1 / span 20;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .reading > section > h2:first-child:not(.h-small) ~ * {
+    grid-column: 2;
+  }
+
+  /* Short sections side by side (a state's Overview). */
+  .overview-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2.75rem var(--space-7);
+    margin-top: 2.75rem;
+  }
+  .overview-grid > section {
+    margin: 0;
+  }
+  .overview-grid > section:only-child {
+    grid-column: 1 / -1;
+  }
+  main .overview-grid > section > :is(h2.h-small, .section-head:has(h2.h-small)):first-child {
+    margin-top: 0;
+  }
+
+  /* Titles that run to three lines keep a readable width. */
+  .bill-item .bill-title,
+  .meeting-title {
+    max-width: 62ch;
+  }
 }
