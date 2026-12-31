@@ -169,6 +169,11 @@ export function statusLabel(status: BillStatus | string): string {
   return STATUS_LABELS[status as BillStatus] ?? status;
 }
 
+/** "1 committee", "1,204 committees". */
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+}
+
 export function billDisplayTitle(b: { short_title: string | null; title: string }): string {
   return b.short_title?.trim() || b.title;
 }

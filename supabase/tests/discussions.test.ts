@@ -80,6 +80,51 @@ describe('discussions', () => {
     expect(feed[0]!.payload).toMatchObject({ discussion_id: 'test-hr1' });
   });
 
+  it('lets only maintainers delete a discussion, and leaves nothing pointing at it', async () => {
+    const [user, admin] = [await createUser(sql), await createUser(sql)];
+    await sql`insert into public.admins (user_id) values (${admin})`;
+    await sql`insert into public.discussions ${sql([
+      discussion('test-gone', 'open', { target_type: 'bill', target_id: '119-hr-88001' }),
+      discussion('test-stays', 'open', { target_type: null, target_id: null }),
+    ] as never)}`;
+    await sql`insert into public.follows (user_id, target_type, target_id) values
+      (${user}, 'discussion', 'test-gone'), (${user}, 'discussion', 'test-stays'), (${user}, 'bill', '119-hr-88001')`;
+    await sql`insert into public.discussion_requests (user_id, target_type, target_id) values (${user}, 'bill', '119-hr-88001')`;
+
+    // Follower counts are for maintainers only.
+    const counts = (id: string) =>
+      asUser(
+        sql,
+        id,
+        (tx) => tx`select * from public.discussion_follower_counts() where discussion_id like 'test-%' order by 1`,
+      );
+    expect(await counts(user)).toHaveLength(0);
+    expect((await counts(admin)).map((r) => [r.discussion_id, r.followers])).toEqual([
+      ['test-gone', 1],
+      ['test-stays', 1],
+    ]);
+
+    const anon = await asAnon(sql, (tx) => tx`delete from public.discussions where id = 'test-gone'`).catch(
+      (e: Error) => e,
+    );
+    expect(String(anon)).toMatch(/permission denied/);
+    await asUser(sql, user, (tx) => tx`delete from public.discussions where id = 'test-gone'`);
+    expect(await sql`select 1 from public.discussions where id = 'test-gone'`).toHaveLength(1);
+
+    await asUser(sql, admin, (tx) => tx`delete from public.discussions where id = 'test-gone'`);
+    expect(await sql`select 1 from public.discussions where id = 'test-gone'`).toHaveLength(0);
+    expect(await sql`select 1 from public.feed_events where dedupe_key = 'discussion_opened:test-gone'`).toHaveLength(
+      0,
+    );
+    const follows = await sql`select target_id from public.follows where user_id = ${user} order by target_id`;
+    expect(follows.map((f) => f.target_id)).toEqual(['119-hr-88001', 'test-stays']);
+    expect(await sql`select 1 from public.feed_events where dedupe_key = 'discussion_opened:test-stays'`).toHaveLength(
+      1,
+    );
+    // The request was about the bill, so it stays and the bill is waiting again.
+    expect(await sql`select 1 from public.discussion_requests where user_id = ${user}`).toHaveLength(1);
+  });
+
   it('can be about an executive order or a Supreme Court decision', async () => {
     const user = await createUser(sql);
     await sql`insert into public.discussions ${sql(discussion('test-eo', 'open', { target_type: 'executive_order', target_id: '2026-20321' }) as never)}`;

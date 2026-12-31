@@ -2733,3 +2733,24 @@ last. Each switch on the live site is approved by the owner first.
   data Worker through a private service binding.
 - **Passkeys belong to `commonhall.org`**, because the pages that ask for them are there. The
   price is that no pages may be hosted on its subdomains.
+
+## 144. Maintainers can delete a discussion, and long pages are easier to scan
+
+- **Delete is for tests and mistakes; Close is for real discussions.** The admin page says
+  how many people follow a discussion before deleting it. A database trigger removes the
+  follows and the feed entry that pointed at it, so nothing is orphaned whichever way the
+  row goes. Requests stay, because they belong to the bill or matter, not the discussion.
+  Votes and statements live in Pol.is and are deleted there.
+- **A prerendered discussion asks for its live status before loading Pol.is.** Closing one
+  used to take effect only at the next nightly build. If the check fails, the page uses the
+  status it was built with.
+- **The admin page starts from what exists** (open, drafts, closed), with the form on
+  demand. What a discussion is about is a pasted link instead of a type and an id, a new
+  one is always a draft, and opening one asks first because it notifies followers.
+- **Wide screens: a heavy line and more room above each section.** Bills and council
+  matters put section headings in the margin. Cards were not used, for the reasons in the
+  seats design. Phones keep the tighter layout.
+- **The committee list is one table per chamber, from A to Z**, with a filter and folded
+  subcommittees. Hearings link to the committee and subcommittee holding them.
+- **The section row on long pages stays under the header** and marks the section being
+  read. Links scroll there smoothly, and jump for people who ask for reduced motion.

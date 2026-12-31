@@ -3,6 +3,7 @@ import DataFreshness from '../../components/DataFreshness.astro';
 import { SOURCES } from '../../lib/freshness';
 import { safeUrl } from '@civic/congress-client/safe-url';
 import BarList from '../../components/viz/BarList';
+import PageJumps from '../../components/PageJumps.astro';
 import Base from '../../layouts/Base.astro';
 import { STAGE_LABELS, fiscalYear, fundingYear, trackedYears, type FundingBill } from '../../lib/appropriations';
 import { loadAgencyBudgets, loadAreaSpending, loadFundingBills, loadMtsLines } from '../../lib/build-data';
@@ -84,13 +85,7 @@ const jumps = [
   </header>
   <DataFreshness {...SOURCES.federalBudget} />
 
-  {jumps.length > 1 && (
-    <nav class="page-jumps" aria-label="On this page">
-      {jumps.map((j) => (
-        <a href={`#${j.id}`}>{j.label}</a>
-      ))}
-    </nav>
-  )}
+  {jumps.length > 1 && <PageJumps jumps={jumps} />}
 
   {years.map(({ started, stop, ...y }) => (
     <section aria-labelledby={`fy-${y.year}`} class="funding-year">

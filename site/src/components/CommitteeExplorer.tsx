@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { KIND_LABEL, KINDS, type MeetingKind } from '../lib/meetings';
 import { href } from '../lib/paths';
+import CommitteeDirectory from './CommitteeDirectory';
 import MeetingItem, { type MeetingRow } from './MeetingItem';
 
 export interface CommitteeCard {
@@ -11,7 +12,6 @@ export interface CommitteeCard {
   short: string;
   chair: string | null;
   ranking: string | null;
-  subs: number;
   meetings: number;
   upcoming: number;
   bills: number;
@@ -28,7 +28,7 @@ const PAGE = 20;
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
-/** Search and filter committees and their hearings and markups. */
+/** Search and filter hearings and markups, then every committee. */
 export default function CommitteeExplorer({
   committees,
   meetings,
@@ -81,16 +81,6 @@ export default function CommitteeExplorer({
       ? [...meetingHits].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
       : [...meetingHits].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
 
-  const committeeHits = committees
-    .filter((c) => {
-      if (chamber && c.chamber !== chamber) return false;
-      if (scope && !scope.has(c.code)) return false;
-      if (!scope && c.parent && !words.length) return false; // subcommittees appear when searched or chosen
-      if (words.length && !matches(`${c.name} ${c.parent ? (byCode.get(c.parent)?.name ?? '') : ''}`)) return false;
-      return true;
-    })
-    .sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0) || b.meetings - a.meetings || a.name.localeCompare(b.name));
-
   const reset = () => {
     setQ('');
     setChamber('');
@@ -103,7 +93,7 @@ export default function CommitteeExplorer({
   const whenLabel = when === 'upcoming' ? 'coming up' : when === 'month' ? 'in the last 30 days' : 'this Congress';
 
   return (
-    <div class="committee-explorer">
+    <div class="committee-explorer" id="meetings">
       <div class="explorer-filters" role="search">
         <div class="field explorer-q">
           <label for="ce-q">Search</label>
@@ -196,9 +186,16 @@ export default function CommitteeExplorer({
       </div>
 
       <section aria-labelledby="ce-meetings-h">
-        <h2 id="ce-meetings-h">
-          Hearings and markups {whenLabel} <span class="muted">({sorted.length.toLocaleString()})</span>
-        </h2>
+        <div class="section-head">
+          <h2 id="ce-meetings-h">
+            Hearings and markups {whenLabel} <span class="muted">({sorted.length.toLocaleString()})</span>
+          </h2>
+          {committee && (
+            <a class="see-all" href={href(`committees/${committee}/`)}>
+              {byCode.get(committee)?.short} committee
+            </a>
+          )}
+        </div>
         {sorted.length === 0 ? (
           <p class="muted">
             Nothing {whenLabel} matches these filters.
@@ -215,7 +212,7 @@ export default function CommitteeExplorer({
           <div class="panel">
             <ul class="list meeting-list">
               {sorted.slice(0, shown).map((m) => (
-                <MeetingItem m={m} />
+                <MeetingItem m={m} known={byCode} />
               ))}
             </ul>
             {sorted.length > shown && (
@@ -227,42 +224,7 @@ export default function CommitteeExplorer({
         )}
       </section>
 
-      <section aria-labelledby="ce-committees-h">
-        <h2 id="ce-committees-h">
-          {scope ? 'This committee and its subcommittees' : words.length ? 'Matching committees' : 'Committees'}{' '}
-          <span class="muted">({committeeHits.length})</span>
-        </h2>
-        <ul class="grid committee-grid">
-          {committeeHits.map((c) => {
-            const parent = c.parent ? byCode.get(c.parent) : undefined;
-            return (
-              <li class="card">
-                {parent && <p class="small muted">{parent.short} subcommittee</p>}
-                <a class="committee-name" href={href(`committees/${c.code}/`)}>
-                  {c.short}
-                </a>
-                {(c.chair || c.ranking) && (
-                  <p class="small muted">
-                    {c.chair && <>Chair {c.chair}</>}
-                    {c.chair && c.ranking && ' · '}
-                    {c.ranking && <>Ranking {c.ranking}</>}
-                  </p>
-                )}
-                <p class="small">
-                  {[
-                    c.upcoming > 0 ? `${c.upcoming} coming up` : null,
-                    `${c.meetings} meeting${c.meetings === 1 ? '' : 's'} this Congress`,
-                    c.bills > 0 ? `${c.bills.toLocaleString()} bills referred` : null,
-                    !c.parent && c.subs > 0 ? `${c.subs} subcommittees` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+      <CommitteeDirectory committees={committees} />
     </div>
   );
 }

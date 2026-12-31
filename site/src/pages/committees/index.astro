@@ -4,6 +4,7 @@ import { SOURCES } from '../../lib/freshness';
 import CommitteeExplorer, { type CommitteeCard } from '../../components/CommitteeExplorer';
 import CommitteeMeetingBars from '../../components/viz/CommitteeMeetingBars.astro';
 import WeeklyMeetings, { type WeekCount } from '../../components/viz/WeeklyMeetings.astro';
+import PageJumps from '../../components/PageJumps.astro';
 import Base from '../../layouts/Base.astro';
 import {
   CURRENT_CONGRESS,
@@ -91,7 +92,6 @@ const cards: CommitteeCard[] = [...committees.values()].map((c) => ({
   short: c.parent_code ? c.name : shortCommitteeName(c.name),
   chair: leader(c.code, /^chair/i),
   ranking: leader(c.code, /ranking/i),
-  subs: [...committees.values()].filter((s) => s.parent_code === c.code).length,
   meetings: meetingCount.get(c.code)?.all ?? 0,
   upcoming: meetingCount.get(c.code)?.upcoming ?? 0,
   bills: new Set((referrals.byCommittee.get(c.code) ?? []).map((r) => r.bill_id)).size,
@@ -126,6 +126,14 @@ const subsCount = committees.size - parentsCount;
     </p>
   </header>
   <DataFreshness {...SOURCES.committees} />
+  {committees.size > 0 && (
+    <PageJumps
+      jumps={[
+        { id: 'meetings', label: 'Hearings and markups' },
+        { id: 'all-committees', label: 'Every committee' },
+      ]}
+    />
+  )}
 
   {committees.size === 0 && <p class="muted">Committees have not loaded yet.</p>}
 

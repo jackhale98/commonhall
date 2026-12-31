@@ -223,13 +223,19 @@ export default function SearchPalette() {
 
   return (
     <>
-      <button type="button" class="search-trigger" onClick={open} aria-label="Search" aria-haspopup="dialog">
+      <button
+        type="button"
+        class="search-trigger"
+        onClick={open}
+        aria-label="Search"
+        aria-haspopup="dialog"
+        title={`Search bills, people and places (${mac ? '⌘K' : 'Ctrl K'})`}
+      >
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
           <path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
-        <span class="search-trigger-label">Search bills, people, places</span>
-        <kbd class="search-kbd">{mac ? '⌘K' : 'Ctrl K'}</kbd>
+        <span class="search-trigger-label">Search</span>
       </button>
       <dialog
         ref={dialog}

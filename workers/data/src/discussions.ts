@@ -74,7 +74,7 @@ export function checkDiscussion(input: unknown): Discussion | string {
   };
 }
 
-/** Add a discussion (`create`), or change one. Never deletes: a finished one is closed. */
+/** Add a discussion (`create`), or change one. */
 export async function saveDiscussion(db: D1Database, input: unknown, create: boolean): Promise<Saved> {
   const d = checkDiscussion(input);
   if (typeof d === 'string') return { ok: false, message: d };
@@ -114,6 +114,12 @@ export async function saveDiscussion(db: D1Database, input: unknown, create: boo
     ok: false,
     message: create ? 'A discussion with that id already exists.' : 'That discussion doesn’t exist.',
   };
+}
+
+/** Take a discussion down for good. False if there was none. A finished one is closed instead. */
+export async function removeDiscussion(db: D1Database, id: string): Promise<boolean> {
+  const { meta } = await db.prepare('delete from discussions where id = ?').bind(id).run();
+  return Boolean(meta?.changes);
 }
 
 /** Every discussion, drafts too, newest first: for the maintainers' page only. */

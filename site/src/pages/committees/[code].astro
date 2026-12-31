@@ -108,7 +108,7 @@ const billRow = (id: string) => billById.get(id);
         <section aria-labelledby="up-h">
           <h2 id="up-h">Coming up</h2>
           <div class="panel">
-            <MeetingList meetings={upcoming} hideCommittees={subs.length === 0} />
+            <MeetingList meetings={upcoming} within={c.code} />
           </div>
         </section>
       )}
@@ -159,7 +159,7 @@ const billRow = (id: string) => billById.get(id);
         <section aria-labelledby="past-h">
           <h2 id="past-h">Recent hearings and markups</h2>
           <div class="panel">
-            <MeetingList meetings={recent} hideCommittees={subs.length === 0} />
+            <MeetingList meetings={recent} within={c.code} />
           </div>
         </section>
       )}

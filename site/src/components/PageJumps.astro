@@ -1,0 +1,61 @@
+---
+/**
+ * Links to a long page's sections. The row stays under the header while the page scrolls,
+ * and marks the section being read (docs/decisions.md §144).
+ */
+interface Props {
+  jumps: { id: string; label: string }[];
+}
+
+const { jumps } = Astro.props;
+---
+
+<nav class="page-jumps" aria-label="On this page">
+  {jumps.map((j) => (
+    <a href={`#${j.id}`}>{j.label}</a>
+  ))}
+</nav>
+
+<script>
+  const nav = document.querySelector<HTMLElement>('.page-jumps');
+  const links = [...(nav?.querySelectorAll<HTMLAnchorElement>('a') ?? [])];
+  const mark = (link: HTMLAnchorElement | undefined) => {
+    if (!nav || link?.getAttribute('aria-current')) return;
+    for (const l of links) l.removeAttribute('aria-current');
+    if (!link) return;
+    link.setAttribute('aria-current', 'true');
+    // On a phone the row scrolls sideways; keep the marked link in view without moving the page.
+    nav.scrollTo({ left: link.offsetLeft - nav.clientWidth / 2 + link.offsetWidth / 2 });
+  };
+  /** The last section whose heading has passed under the row. A side column's sections are beside the text, not in it. */
+  const reading = () => {
+    const line = nav!.getBoundingClientRect().bottom + 48;
+    const seen = links
+      .map((link) => ({ link, box: document.getElementById(link.hash.slice(1))?.getBoundingClientRect() }))
+      .filter((s) => s.box && s.box.left < window.innerWidth / 2);
+    const end = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    return end ? seen.at(-1)?.link : seen.filter((s) => s.box!.top <= line).at(-1)?.link;
+  };
+  // A clicked link stays marked until the reader scrolls on their own.
+  let chosen = false;
+  let waiting = false;
+  const update = () => {
+    if (chosen || waiting) return;
+    waiting = true;
+    requestAnimationFrame(() => {
+      waiting = false;
+      if (!chosen) mark(reading());
+    });
+  };
+  if (nav) {
+    for (const link of links)
+      link.addEventListener('click', () => {
+        chosen = true;
+        mark(link);
+      });
+    for (const event of ['wheel', 'touchmove', 'keydown'])
+      window.addEventListener(event, () => (chosen = false), { passive: true });
+    window.addEventListener('scroll', update, { passive: true });
+    update();
+  }
+</script>

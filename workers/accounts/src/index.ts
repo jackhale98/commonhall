@@ -5,7 +5,7 @@
  * Every route but /health answers only pages of the site itself, counts requests per
  * client, and acts on the account in the session cookie. No route takes an account id.
  */
-import { listDiscussions, saveDiscussion } from './admin.ts';
+import { deleteDiscussion, listDiscussions, saveDiscussion } from './admin.ts';
 import { polisId } from './crypto.ts';
 import { follow, listFollows, targets, unfollow } from './follows.ts';
 import { Refusal, clientKey, headers, networkKey, readBody, type Env } from './http.ts';
@@ -96,6 +96,9 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
   },
   'GET /v1/admin/discussions': async (env, session) => ({ body: await listDiscussions(env, session) }),
   'POST /v1/admin/discussions': async (env, session, body) => ({ body: await saveDiscussion(env, session, body) }),
+  'POST /v1/admin/discussions/delete': async (env, session, body) => ({
+    body: await deleteDiscussion(env, session, body),
+  }),
 };
 
 /** Whether the clean-up still runs and people can still join, for the scheduled health check. */

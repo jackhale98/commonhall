@@ -16,7 +16,7 @@ with a fixed list.
 | Hashes of open sessions, with the day each ends | To stay signed in | The hash can't be used as a cookie. The day is 30 days after signing in; for up to an hour or so after a passkey is used, its time is there too |
 | What the account follows | The feed | **The most sensitive thing here**: it shows interests, but not whose |
 | Whether the account is a maintainer | Discussions | Shows which random numbers are maintainers |
-| Maintainers' saves, refused ones too (who, when, which discussion), for a year, even if the account is deleted | To trace a bad change | Same |
+| Maintainers' saves and deletes, refused ones too (who, when, which discussion), for a year, even if the account is deleted | To trace a bad change | Same |
 
 **Not kept:** email address, name, street address, town or districts, IP address, browser or
 device, and when anyone read or followed something. Districts stay on
@@ -42,14 +42,14 @@ someone with access to the Cloudflare account. The privacy page has to say so.
 - **The site's pages only.** Every request must come from `https://commonhall.org` exactly,
   not a subdomain.
 - **A passkey again for what matters.** Adding or removing a passkey, making a recovery code,
-  deleting the account and publishing a discussion need a passkey used in the last ten
+  deleting the account, and publishing or deleting a discussion need a passkey used in the last ten
   minutes. A stolen cookie alone can't take over an account. The page sends `confirm` with
   that sign-in, so another account's passkey is refused rather than switched to.
 - **Old sessions end** when a passkey is removed, a recovery code is replaced or used.
 - **No account ids in requests.** Each route acts on the session's own account, so there is
   no number to change to reach someone else's.
 - **Its own database.** Only this Worker is connected to it, and it can't reach the public data
-  except through two calls about discussions.
+  except through three calls about discussions.
 - **Limits.** Per client: 20 sign-in requests and 120 others a minute, and 5 new accounts a
   minute for a wider network (approximate, in each Cloudflare location). 10 passkeys and 500
   follows an account. 1,000 new passkeys a day in all, after which nobody can join until the
@@ -78,7 +78,7 @@ a second one.
 
 ## Maintainers
 
-Maintainers create and change discussions on the admin page. To make yourself one after
+Maintainers create, change and delete discussions on the admin page. To make yourself one after
 signing up on the live site:
 
 1. Copy your account number from the account page.
@@ -92,7 +92,8 @@ makes the Cloudflare login the most important one: protect it with a passkey or 
 
 The accounts Worker checks who is asking, then passes the discussion to the data Worker over
 a private connection that has no internet address. The data Worker checks the contents.
-Discussions are closed, never deleted.
+Deleting a discussion also deletes the follows of it. A real one that has finished is closed
+instead, so its results stay readable.
 
 ## What this doesn't protect against
 

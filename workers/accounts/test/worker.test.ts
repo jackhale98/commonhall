@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { allDiscussions, saveDiscussion } from '../../data/src/discussions.ts';
+import { allDiscussions, removeDiscussion, saveDiscussion } from '../../data/src/discussions.ts';
 import { testDb } from '../../data/test/sqlite.ts';
 import { clientKey, networkKey, type Env } from '../src/http.ts';
 import worker from '../src/index.ts';
@@ -25,6 +25,7 @@ beforeEach(() => {
     API_LIMITER: open,
     DISCUSSIONS: {
       save: (input, create) => saveDiscussion(data, input, create),
+      remove: (id) => removeDiscussion(data, id),
       list: () => allDiscussions(data),
     },
   };
@@ -447,6 +448,36 @@ describe('maintainers', () => {
       { action: 'create', discussion_id: 'rent-boston' },
       { action: 'change', discussion_id: 'rent-boston' },
     ]);
+  });
+
+  it('delete a discussion, the follows of it and nothing else', async () => {
+    const [b, reader] = [new Browser(), new Browser()];
+    await reader.signUp();
+    expect((await reader.call('POST /v1/admin/discussions/delete', { id: 'rent-boston' })).error).toBe(
+      'not_maintainer',
+    );
+    const { key } = await b.signUp();
+    await promote(b);
+    await b.call('POST /v1/admin/discussions', { discussion, create: true });
+    await b.call('POST /v1/admin/discussions', { discussion: { ...discussion, id: 'bikes' }, create: true });
+    await reader.call('POST /v1/follows', {
+      targets: [
+        { type: 'discussion', id: 'rent-boston' },
+        { type: 'discussion', id: 'bikes' },
+      ],
+    });
+    const { discussions } = await b.call('GET /v1/admin/discussions');
+    expect(discussions.map((d: { followers: number }) => d.followers)).toEqual([1, 1]);
+    later(601);
+    expect((await b.call('POST /v1/admin/discussions/delete', { id: 'rent-boston' })).error).toBe('confirm');
+    await b.signIn(key);
+    await b.call('POST /v1/admin/discussions/delete', { id: 'rent-boston' });
+    expect(b.last.status).toBe(200);
+    expect((await allDiscussions(data)).map((d) => d.id)).toEqual(['bikes']);
+    expect(count('follows')).toBe(1);
+    expect((await b.call('POST /v1/admin/discussions/delete', { id: 'rent-boston' })).message).toMatch(/doesn’t exist/);
+    const last = db.raw.prepare('select action, discussion_id from maintainer_log order by rowid desc limit 1').get();
+    expect({ ...last }).toEqual({ action: 'delete', discussion_id: 'rent-boston' });
   });
 
   it('stop being one when the recovery code is used, until it is set again by hand', async () => {

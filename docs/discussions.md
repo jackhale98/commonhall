@@ -40,17 +40,17 @@ enforce residency again, set the repository variable
 
 1. Sign in and open `/admin/discussions/` (maintainers see an **Admin: discussions**
    link in the footer and on the Account page).
-2. Fill in the form. The **id** is a short slug (`boston-bike-lanes-2026`); it
-   becomes the URL (`/discussions/<id>/`) and the Pol.is `page_id`, so it cannot
-   change later. Keep the **title** a neutral question and use the same prompt
-   template everywhere: one paragraph of background with a link to the item, then
-   the question.
-3. Choose the jurisdiction (United States, Massachusetts or Boston, optionally one
-   council district) and whether only residents may vote and write.
-   Opening and closing dates are Eastern: a discussion opens at the start of its
-   opening day and takes votes through the end of its closing day.
-4. Save as **draft**. Drafts are visible only to maintainers.
-5. Open the draft's page (`/discussion/?id=<id>`, linked from the admin list)
+2. Press **New discussion**. Under **What is it about?**, paste the address of the
+   item's page on this site; that fills in who decides it. Leave it empty for a
+   question that isn't about one item.
+3. Write the **question** (neutral) and the **background**: one paragraph with a link
+   to the item, then the question again. Choose whether to ask that only residents
+   take part. The first and last day are Eastern: a discussion opens at the start of
+   its first day and takes votes through the end of its last.
+   The **page address** is made from the question (`/discussions/<id>/`). It is also
+   the Pol.is `page_id`, so it can't change once saved.
+4. **Save as a draft**. Drafts are visible only to maintainers.
+5. Press **View** on the draft (`/discussion/?id=<id>`)
    while signed in to the site and to your Pol.is account. With a `site_id`
    and a new `page_id`, Pol.is creates the conversation on first load and makes
    the site owner its moderator.
@@ -59,7 +59,7 @@ enforce residency again, set the repository variable
    **strict moderation** (statements need approval before others see them) and add
    6–10 **seed statements** covering the main positions evenly. Write seeds for
    every side before opening.
-7. Set the status to **open**. Followers of the linked item get a feed event, and
+7. Press **Open** and confirm. Followers of the linked item get a feed event, and
    the next site build gives the discussion a prerendered page (until then
    `/discussion/?id=<id>` serves it, and the clean URL forwards there).
 
@@ -70,9 +70,20 @@ may be opened without asking the project owner.
 
 Moderate in the Pol.is dashboard under the rules published at `/moderation/`:
 accept or reject statements, never edit them, and judge only the rules, never the
-view expressed. Check open discussions at least daily. To stop new input, set
-the status to **closed** in `/admin/discussions/`: the embed then lets everyone
-read results but not vote or write.
+view expressed. Check open discussions at least daily.
+
+## Closing and deleting
+
+- **Close** stops new input: everyone can read the results, nobody can vote or write.
+  It takes effect the next time someone loads the page. **Reopen** undoes it.
+- **Delete** removes the discussion for good, with its follows and the "discussion
+  opened" entry in people's feeds. Use it for tests and mistakes; close a real one, so
+  its results stay. The button says how many people follow it before you confirm.
+- Pol.is keeps the votes and statements. Delete the conversation in Pol.is too: a new
+  discussion with the same page address would pick the old one up again.
+- A deleted discussion's page says it was removed straight away. The home page, the
+  site search and the prerendered page itself drop it at the next nightly rebuild (or
+  run the **Nightly rebuild** workflow).
 
 ## Requests
 
@@ -81,8 +92,8 @@ random id kept in the browser's local storage (`civic.request-client`), stored w
 the item and nothing else, through `set_anonymous_discussion_request`; the table
 is not readable by anyone. At most 300 new anonymous requests an hour are
 accepted site-wide, so a script cannot flood the counts. The admin page's
-**Waiting for a discussion** list combines both and leaves out items that already
-have a discussion (those are folded under **Requests already covered**).
+**People asked about** list combines both and leaves out items that already have a
+discussion (those are folded below it).
 
 ## Residency
 

@@ -3,6 +3,7 @@ import { safeUrl } from '@civic/congress-client/safe-url';
 import BillListItem from '../../components/BillListItem';
 import CampaignFinance from '../../components/CampaignFinance.astro';
 import FollowButton from '../../components/FollowButton';
+import PageJumps from '../../components/PageJumps.astro';
 import MemberPhoto from '../../components/MemberPhoto';
 import MemberVotes from '../../components/MemberVotes';
 import Ring from '../../components/viz/Ring';
@@ -136,11 +137,7 @@ const SOCIAL_LABELS: Record<string, string> = {
     </div>
   </header>
 
-  <nav class="page-jumps" aria-label="On this page">
-    {jumps.map((j) => (
-      <a href={`#${j.id}`}>{j.label}</a>
-    ))}
-  </nav>
+  <PageJumps jumps={jumps} />
 
   <div class="member-layout">
     <div>

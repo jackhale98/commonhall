@@ -16,6 +16,7 @@ export interface Env {
   /** The data Worker's Maintenance entrypoint. */
   DISCUSSIONS: {
     save(input: unknown, create: boolean): Promise<Saved>;
+    remove(id: string): Promise<boolean>;
     list(): Promise<(Discussion & { created_at: string })[]>;
   };
   SIGN_IN_LIMITER: RateLimiter;

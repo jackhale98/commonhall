@@ -63,7 +63,7 @@ create table follows (
 create table maintainer_log (
   at integer not null,
   account_id text not null,
-  action text not null check (action in ('create', 'change')),
+  action text not null check (action in ('create', 'change', 'delete')),
   discussion_id text not null
 ) strict;
 create index maintainer_log_at_idx on maintainer_log (at);
