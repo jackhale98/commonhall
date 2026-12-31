@@ -1,32 +1,14 @@
 import { useEffect, useState } from 'preact/hooks';
 import { formatDate } from '../lib/format';
 import { stateLegislatorHref } from '../lib/paths';
-import { select } from '../lib/rest';
+import {
+  stateBillRecord,
+  stateVotePositions,
+  type StateBillAction,
+  type StateVote,
+  type StateVotePosition,
+} from '../lib/state-data';
 import { chamberLabel } from '../lib/state-people';
-
-interface Action {
-  seq: number;
-  action_date: string | null;
-  description: string;
-  chamber: string | null;
-}
-
-interface Vote {
-  id: string;
-  vote_date: string | null;
-  motion: string | null;
-  result: string | null;
-  chamber: string | null;
-  yes: number;
-  no: number;
-  other: number;
-}
-
-interface Position {
-  person_id: string | null;
-  name: string;
-  option: string;
-}
 
 const FIRST_ACTIONS = 6;
 
@@ -36,31 +18,17 @@ const FIRST_ACTIONS = 6;
  */
 export default function StateBillDetail({ billId, state }: { billId: string; state: string }) {
   const [about, setAbout] = useState<{ abstract: string | null; subjects: string[] } | null>(null);
-  const [actions, setActions] = useState<Action[]>([]);
-  const [votes, setVotes] = useState<Vote[]>([]);
+  const [actions, setActions] = useState<StateBillAction[]>([]);
+  const [votes, setVotes] = useState<StateVote[]>([]);
   const [allActions, setAllActions] = useState(false);
 
   useEffect(() => {
-    Promise.all([
-      select<{ abstract: string | null; subjects: string[] }>('state_bills', {
-        id: `eq.${billId}`,
-        select: 'abstract,subjects',
-      }),
-      select<Action>('state_bill_actions', {
-        bill_id: `eq.${billId}`,
-        select: 'seq,action_date,description,chamber',
-        order: 'seq',
-      }),
-      select<Vote>('state_votes', {
-        bill_id: `eq.${billId}`,
-        select: 'id,vote_date,motion,result,chamber,yes,no,other',
-        order: 'vote_date.desc',
-      }),
-    ])
-      .then(([[row], a, v]) => {
-        setAbout(row ?? null);
-        setActions(a);
-        setVotes(v);
+    stateBillRecord(billId)
+      .then((record) => {
+        if (!record) return;
+        setAbout(record.bill);
+        setActions(record.actions);
+        setVotes(record.votes);
       })
       .catch(() => undefined);
   }, [billId]);
@@ -129,19 +97,15 @@ export default function StateBillDetail({ billId, state }: { billId: string; sta
 const OPTION_LABEL: Record<string, string> = { yes: 'Yes', no: 'No' };
 
 /** One roll call; opening it loads how each legislator voted. */
-function VoteRow({ vote, state }: { vote: Vote; state: string }) {
-  const [positions, setPositions] = useState<Position[] | null>(null);
+function VoteRow({ vote, state }: { vote: StateVote; state: string }) {
+  const [positions, setPositions] = useState<StateVotePosition[] | null>(null);
   const load = (e: Event) => {
     if (!(e.currentTarget as HTMLDetailsElement).open || positions) return;
-    select<Position>('state_vote_positions', {
-      vote_id: `eq.${vote.id}`,
-      select: 'person_id,name,option',
-      order: 'name',
-    })
+    stateVotePositions(vote.id)
       .then(setPositions)
       .catch(() => setPositions([]));
   };
-  const groups = new Map<string, Position[]>();
+  const groups = new Map<string, StateVotePosition[]>();
   for (const p of positions ?? []) {
     const k = OPTION_LABEL[p.option] ?? 'Did not vote yes or no';
     groups.set(k, [...(groups.get(k) ?? []), p]);

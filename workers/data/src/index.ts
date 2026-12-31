@@ -10,7 +10,7 @@
  *   in the site (rule 2).
  */
 import type { D1Database } from './d1.ts';
-import { IngestError, dropOldSessions, ingestBills, type BillBatchItem } from './ingest.ts';
+import { IngestError, ingestBills, type BillBatchItem } from './ingest.ts';
 import {
   MAX_IDS,
   MAX_PAGE,
@@ -44,13 +44,15 @@ interface EdgeCache {
 }
 
 const STATE = /^[A-Z]{2}$/;
+/** Open States' session identifiers ("194th", "2025-2026", "58th-1st-regular"). */
+const SESSION = /^[\w .-]{1,60}$/;
 const OCD_BILL = /^ocd-bill\/[0-9a-f-]{36}$/;
 const OCD_VOTE = /^ocd-vote\/[0-9a-f-]{36}$/;
 const OCD_PERSON = /^ocd-person\/[0-9a-f-]{36}$/;
 
 /** Seconds a response may be served from cache: lists change hourly at most. */
 const MAX_AGE = 300;
-/** Build-time reads (notable bills, coverage) are read once per build. */
+/** What each session holds and the notable bills: read whole, once per build. */
 const BUILD_MAX_AGE = 3600;
 
 function json(body: unknown, status = 200, maxAge = 0): Response {
@@ -67,7 +69,7 @@ function json(body: unknown, status = 200, maxAge = 0): Response {
 
 /** The parameters each read uses. */
 const PARAMS: Record<string, string[]> = {
-  '/v1/state-bills': ['ids', 'state', 'identifiers', 'q', 'limit', 'offset'],
+  '/v1/state-bills': ['ids', 'state', 'session', 'identifiers', 'q', 'limit', 'offset'],
   '/v1/state-bill': ['id'],
   '/v1/state-vote': ['id'],
   '/v1/state-legislator': ['id'],
@@ -131,10 +133,12 @@ export async function read(env: Env, url: URL): Promise<Response | null> {
         if (identifiers.some((i) => i.length > 40)) return bad('identifiers are too long');
         return json({ rows: await billsByIdentifier(db, state, identifiers) }, 200, MAX_AGE);
       }
+      const session = url.searchParams.get('session') ?? '';
+      if (!SESSION.test(session)) return bad('session is required');
       const q = (url.searchParams.get('q') ?? '').slice(0, 100);
       const limit = intParam(url, 'limit', 10, MAX_PAGE);
       const offset = intParam(url, 'offset', 0, 100_000);
-      return json(await listBills(db, { state, q, limit, offset }), 200, MAX_AGE);
+      return json(await listBills(db, { state, session, q, limit, offset }), 200, MAX_AGE);
     }
     case '/v1/state-bill': {
       const id = url.searchParams.get('id') ?? '';
@@ -155,7 +159,7 @@ export async function read(env: Env, url: URL): Promise<Response | null> {
     case '/v1/state-bills/notable':
       return json({ rows: await notableBills(db) }, 200, BUILD_MAX_AGE);
     case '/v1/coverage':
-      return json({ rows: await coverage(db) }, 200, MAX_AGE);
+      return json(await coverage(db), 200, BUILD_MAX_AGE);
     case '/health':
       return json({ ok: true });
     default:
@@ -178,16 +182,9 @@ async function ingest(env: Env, url: URL, request: Request): Promise<Response> {
         if (!Array.isArray(items)) return bad('items must be a list');
         return json(await ingestBills(env.DB, items as BillBatchItem[]));
       }
-      case '/v1/ingest/drop-sessions': {
-        const { state, session, keep } = body as { state?: string; session?: string; keep?: unknown };
-        if (!state || !STATE.test(state) || !session || !Array.isArray(keep)) {
-          return bad('state, session and keep are required');
-        }
-        return json({ deleted: await dropOldSessions(env.DB, state, session, keep.map(String)) });
-      }
       case '/v1/ingest/coverage':
         // The sync's own read of what is stored, uncached (data_coverage in Supabase).
-        return json({ rows: await coverage(env.DB) });
+        return json(await coverage(env.DB));
       default:
         return json({ error: 'not found' }, 404);
     }
@@ -225,7 +222,11 @@ export default {
       if (env.READ_LIMITER) {
         const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
         const { success } = await env.READ_LIMITER.limit({ key: ip });
-        if (!success) return json({ error: 'too many requests' }, 429);
+        if (!success) {
+          const refused = json({ error: 'too many requests' }, 429);
+          refused.headers.set('retry-after', '60');
+          return refused;
+        }
       }
       const response = (await read(env, url)) ?? json({ error: 'not found' }, 404, 60);
       if (cache && response.status < 500 && response.headers.get('cache-control')?.startsWith('public')) {

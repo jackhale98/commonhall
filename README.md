@@ -306,7 +306,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 - **Cheap to run.** The site and database fit the free tiers of GitHub and
   Supabase. State legislature data (bills, histories, roll calls) is kept in
   Cloudflare D1 behind a small Worker, on Cloudflare's $5-a-month Workers plan,
-  so the Supabase database stays under its 500 MB.
+  which the site reads directly, so the Supabase database stays under its 500 MB.
 
 | Scheduled job | Runs | What it does |
 | --- | --- | --- |
@@ -346,7 +346,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | `trim-past-congresses` | monthly | Database job: from two months after a Congress ends, deletes the action histories and co-sponsors of its bills that never left committee, unless someone follows or discusses them or a committee reported them; and member-by-member positions one Congress later (bills and vote totals stay) |
 | `check-database-size` | weekly | Database job: records the database size; the health check flags it above 400 MB and names the five largest tables |
 | `purge-api-usage`, `purge-archive-cache`, `purge-cron-history`, `purge-discussion-requests-anon`, `purge-feed-events`, `purge-geo-cache`, `purge-rate-limits` | daily | Database jobs: delete old request counts, expired caches, cron history, anonymous discussion requests, feed events and rate-limit rows |
-| Sync health (GitHub Action) | every 6 hours | Fails (and GitHub emails the owner) when a job failed or is overdue; a source gone quiet is a warning; pings `HEARTBEAT_URL` if set; the same list is public at `/status/` |
+| Sync health (GitHub Action) | every 6 hours | Fails (and GitHub emails the owner) when a job failed or is overdue, or the data Worker is down, empty or over 1.5 GB; a source gone quiet is a warning; pings `HEARTBEAT_URL` if set; the same list is public at `/status/` |
 
 The reasoning behind the main design choices is recorded in
 [docs/decisions.md](docs/decisions.md).
@@ -404,7 +404,7 @@ Anyone can press "Ask for a public discussion" on an item's page, signed in or
 not. The admin page lists requested items that have no discussion yet under **People
 asked about**, most requested first (never who asked). **Start a discussion** fills in
 the form for one. Once a discussion exists for an item (even a draft), its requests
-move to the folded list below.
+move to the folded list below. **Remove** clears an item's requests.
 
 **While it runs**
 

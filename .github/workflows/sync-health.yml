@@ -38,6 +38,7 @@ jobs:
         run: npx tsx scripts/check-health.ts
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          STATE_DATA_URL: ${{ vars.PUBLIC_STATE_DATA_URL || (github.repository == 'jackhale98/commonhall' && 'https://data.commonhall.org') || '' }}
       - name: Ping the heartbeat
         if: always()
         env:

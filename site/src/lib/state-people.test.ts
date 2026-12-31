@@ -77,6 +77,16 @@ describe('session status', () => {
     );
   });
 
+  it('does not hold the last session’s actions against one that has begun', () => {
+    const sessions = [s('195th', '2027-01-06', '2028-12-31'), s('194th', '2025-01-01', '2026-12-31')];
+    expect(sessionStatus(sessions, '2027-02-20', '2026-12-29')).toMatch(/^In session: 195th Legislature/);
+  });
+
+  it('counts a session Open States calls regular (Texas)', () => {
+    const texas = [s('87', '2021-01-12', '2021-05-31'), s('90R', '2027-01-12', '2027-05-31', 'regular')];
+    expect(sessionStatus(texas, '2027-02-01')).toMatch(/^In session: 90R Legislature/);
+  });
+
   it('says when the last session ended and the next begins', () => {
     const line = sessionStatus([s('89', '2025-01-14', '2025-06-02'), s('90', '2027-01-12', null)], '2026-10-10');
     expect(line).toBe('The 89 Legislature ended in June 2025. The 90 Legislature begins in January 2027.');

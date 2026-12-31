@@ -24,5 +24,14 @@ namespace_id = "2001"
   limit = 120
   period = 60
 
+# Errors only: a request's address can list the state bills someone follows (?ids=), and an
+# invocation log or trace would keep it beside their IP address.
 [observability]
 enabled = true
+
+  [observability.logs]
+  enabled = true
+  invocation_logs = false
+
+  [observability.traces]
+  enabled = false

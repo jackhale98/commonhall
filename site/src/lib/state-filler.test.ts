@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STATE_BILL_FILLER, STATE_BILL_FILLER_PG } from './state-filler';
+import { STATE_BILL_FILLER } from './state-filler';
 
 const filler = [
   'A communication from the Office of the Comptroller (see item 1599-6152) submitting the transfer report',
@@ -24,11 +24,5 @@ describe('STATE_BILL_FILLER', () => {
 
   it('leaves bills alone', () => {
     for (const title of bills) expect(STATE_BILL_FILLER.test(title), title).toBe(false);
-  });
-
-  it('has a Postgres twin with the same alternatives', () => {
-    // Postgres spells a word boundary \y; otherwise the two patterns are the same.
-    const asJs = STATE_BILL_FILLER_PG.replace(/\\y/g, '\\b').replace(/^\((.*?\\b)\)/, '$1');
-    expect(asJs).toBe(STATE_BILL_FILLER.source);
   });
 });

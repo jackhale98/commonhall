@@ -13,6 +13,7 @@ import {
   stateBillFallbackHref,
   stateLegislatorHref,
 } from '../lib/paths';
+import { stateBillsByIds } from '../lib/state-data';
 import FollowPitch from './FollowPitch';
 import Loader from './Loader';
 
@@ -35,13 +36,6 @@ interface MemberRef {
   name: string;
   party: string | null;
   state: string | null;
-}
-interface StateBillRef {
-  id: string;
-  state: string;
-  identifier: string;
-  title: string;
-  openstates_url: string | null;
 }
 interface LegislatorRef {
   id: string;
@@ -117,9 +111,7 @@ export default function FollowingList() {
         ids('member').length
           ? client.from('members').select('bioguide_id,name,party,state').in('bioguide_id', ids('member'))
           : { data: [] },
-        ids('state_bill').length
-          ? client.from('state_bills').select('id,state,identifier,title,openstates_url').in('id', ids('state_bill'))
-          : { data: [] },
+        ids('state_bill').length ? stateBillsByIds(ids('state_bill')).catch(() => []) : [],
         ids('state_legislator').length
           ? client
               .from('state_legislators')
@@ -129,7 +121,7 @@ export default function FollowingList() {
       ]);
       const billMap = new Map(((bills.data ?? []) as BillRef[]).map((b) => [b.id, b]));
       const memberMap = new Map(((members.data ?? []) as MemberRef[]).map((m) => [m.bioguide_id, m]));
-      const stateBillMap = new Map(((stateBills.data ?? []) as StateBillRef[]).map((b) => [b.id, b]));
+      const stateBillMap = new Map(stateBills.map((b) => [b.id, b]));
       const legislatorMap = new Map(((legislators.data ?? []) as LegislatorRef[]).map((l) => [l.id, l]));
       setRows(
         follows.map((f) => {

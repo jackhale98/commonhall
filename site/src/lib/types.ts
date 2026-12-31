@@ -170,6 +170,3 @@ export interface StateBill {
   primary_sponsor_name: string | null;
   openstates_url: string | null;
 }
-
-export const STATE_BILL_COLUMNS =
-  'id,state,session,identifier,title,chamber,latest_action_date,latest_action_text,primary_sponsor_id,primary_sponsor_name,openstates_url';

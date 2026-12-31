@@ -31,9 +31,10 @@ const discussion = (await loadDiscussionsByTarget()).get(`state_bill:${bill.id}`
   <nav aria-label="Breadcrumb" class="small muted">
     <a href={stateHref(bill.state)}>{stateName(bill.state)}</a> › {bill.identifier}
   </nav>
+  {/* Both islands start empty, so client:visible would never load them: nothing comes into view. */}
   <StateBillView bill={bill}>
-    <StateBillSponsors client:visible billId={bill.id} />
+    <StateBillSponsors client:idle billId={bill.id} />
   </StateBillView>
   <DiscussionLink discussion={discussion} targetType="state_bill" targetId={bill.id} />
-  <StateBillDetail client:visible billId={bill.id} state={bill.state} />
+  <StateBillDetail client:idle billId={bill.id} state={bill.state} />
 </Base>

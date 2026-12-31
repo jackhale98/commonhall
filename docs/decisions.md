@@ -2738,6 +2738,13 @@ plain line: they have no path to show.
 - **The section row on long pages stays under the header** and marks the section being
   read. Links scroll there smoothly, and jump for people who ask for reduced motion.
 
+## 145. Maintainers can clear the requests for an item
+
+Requests under **People asked about** could only be answered with a discussion, so tests and
+items that won't get one stayed forever. **Remove** deletes an item's requests, signed in and
+signed out, up to the newest one the maintainer saw. They are deleted instead of hidden, so
+there is no second list to keep, and the item returns by itself if someone asks again.
+
 ## 146. D1 keeps past state sessions
 
 Dropping a state's old session when its next one starts (§22) was a rule for Supabase's
@@ -2749,9 +2756,36 @@ Massachusetts and Connecticut detail, take 175 MB.
   phase 3 of §133. This landed before the January 2027 sessions, when New York alone would
   have lost about 22,000 bills. Sessions dropped before the copy to D1 are not reloaded.
 - **Size.** A two-year cycle at today's level of detail is about 175 MB, and the plan's 5 GB
-  is shared with other apps. CommonHall's own ceiling is 2 GB. A size check for D1, warning
-  at 1.5 GB, is still to be built, and comes before more states get full detail.
+  is shared with other apps. CommonHall's own ceiling is 2 GB; the health check
+  fails above 1.5 GB (§147).
 - **Before the site reads from D1 (phase 2)**, the Worker's reads have to say which session
-  they mean. Lists, search and lookups by bill number cover every session a state has
-  stored, bill numbers repeat between sessions, and prebuilt pages would grow with each
-  one. The Worker's `drop-sessions` route is now unused and can go in the same change.
+  they mean, because bill numbers repeat between sessions. Done in §147.
+
+## 147. The site reads state bills from Cloudflare, one session at a time
+
+Phase 2 of §133. State bills, sponsors, histories, roll calls and legislators' records come
+from the data Worker at build time and in the browser (`site/src/lib/state-data.ts`).
+Legislators, committees, sessions, budgets and courts stay in Supabase, and `sync-state` still
+writes both databases until phase 3 drops the Postgres tables.
+
+- **A list is always one session's.** Lists and searches must name one. A page opens on the
+  newest session with a bill on file, so on a new session's first day it stays on the last one
+  until bills arrive, and the Bills tab offers the others. A bill address without a session
+  opens the most recent bill with that number.
+- **Prebuilt pages are the newest session's.** Older sessions' bills open through the shared
+  fallback at the same address, so the site doesn't grow with each session (§102). Bills with a
+  published discussion or two followers keep their page whatever their session.
+- **A legislator's page covers every session held**, party-line record included.
+- **Two indexes led with the state and now lead with state and session** (D1 migration 0003).
+  A bill number is matched however it is typed ("H1234"), as the Postgres search did.
+- **An outage has two alarms.** A build fails, and the last site stays up, when the Worker is
+  down or empty. The health check asks it every six hours, and also fails when the database
+  passes 1.5 GB.
+- **A fork needs its own Worker** (`PUBLIC_STATE_DATA_URL`), or it shows no state bills.
+- **Going back** is a revert of the site while Postgres still has its copy. After phase 3 it
+  isn't.
+- **Prebuilt state bill pages show their history again.** Their co-sponsors, summary, history
+  and roll calls were islands that start empty and waited to scroll into view (`client:visible`),
+  which an empty one never does. They now load when the page is idle.
+- Checked on December 31, 2026: the first page of eight states and the whole list of prebuilt
+  bills (4,675) were the same from both databases.

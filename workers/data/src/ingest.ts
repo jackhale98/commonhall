@@ -315,20 +315,5 @@ export async function ingestBills(db: D1Database, batch: BillBatchItem[]): Promi
   return { written, previous };
 }
 
-/**
- * A state moved to a new session: drop the older sessions' bills (their children go by
- * cascade), except `keep`, the bills people follow, discuss or asked to discuss, which
- * the sync reads from Supabase (CLAUDE.md rule 5).
- */
-export async function dropOldSessions(db: D1Database, state: string, session: string, keep: string[]): Promise<number> {
-  const { results } = await db
-    .prepare(
-      'delete from state_bills where state = ? and session <> ? and id not in (select value from json_each(?)) returning id',
-    )
-    .bind(state, session, JSON.stringify(keep))
-    .all();
-  return results.length;
-}
-
 /** A request the Worker refuses with 400. */
 export class IngestError extends Error {}

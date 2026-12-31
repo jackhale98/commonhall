@@ -11,8 +11,9 @@ import { href } from '../../lib/paths';
   <h2>Reading the site</h2>
   <p>
     You can read everything without an account. Pages are static files served by GitHub Pages, which, like any web host,
-    sees your IP address when your browser asks for a page. Some pages fetch fresh data from our database (Supabase) as
-    you read.
+    sees your IP address when your browser asks for a page. Some pages fetch fresh data from our databases (Supabase
+    and, for state bills, Cloudflare) as you read. They see your IP address too; Cloudflare uses it to limit how fast
+    one address can read, and we don’t log it.
   </p>
   <p>
     To stop one visitor from using up what everyone shares, a few actions are limited per visitor: looking up your

@@ -7,11 +7,15 @@
  *   council in recess). Listed and annotated, but they don't fail the run, so one
  *   quiet source doesn't keep the alert red and hide a real failure.
  *
+ * With STATE_DATA_URL it also asks the data Worker (state bills in Cloudflare D1) whether it
+ * answers, holds bills and is under its size limit; a problem there is a failure.
+ *
  * Also prints failed function responses from the last hours (pg_net keeps about
  * six), for context.
  *
- *   SUPABASE_DB_URL=… npx tsx scripts/check-health.ts
+ *   SUPABASE_DB_URL=… STATE_DATA_URL=… npx tsx scripts/check-health.ts
  */
+import { dataWorkerProblem } from '@civic/sync';
 import postgres from 'postgres';
 
 async function main() {
@@ -22,6 +26,16 @@ async function main() {
     const problems = await sql<
       { kind: string; name: string; label: string; runner: string | null; problem: string; error: string | null }[]
     >`select kind, name, label, runner, problem, error from private.sync_health()`;
+    const dataUrl = process.env.STATE_DATA_URL;
+    const worker = dataUrl ? await dataWorkerProblem(dataUrl) : null;
+    if (worker)
+      problems.push({
+        kind: 'job',
+        name: 'data-worker',
+        label: 'Data Worker (state bills)',
+        runner: 'Cloudflare',
+        ...worker,
+      });
     const failed = await sql<{ status_code: number | null; n: number }[]>`
       select status_code, count(*)::int as n from net._http_response
        where status_code is null or status_code not between 200 and 299

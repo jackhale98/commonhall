@@ -78,6 +78,8 @@ jobs:
           # Public values (repository variables, not secrets): safe in the browser because RLS is on for every table.
           PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}
           PUBLIC_SUPABASE_ANON_KEY: ${{ vars.PUBLIC_SUPABASE_ANON_KEY }}
+          # The data Worker that holds state bills (workers/data). A fork reads its own, not ours.
+          PUBLIC_STATE_DATA_URL: ${{ vars.PUBLIC_STATE_DATA_URL || (github.repository == 'jackhale98/commonhall' && 'https://data.commonhall.org') || '' }}
           PUBLIC_SITE_NAME: ${{ vars.PUBLIC_SITE_NAME }}
           # Pol.is site id for discussions (public; from the Pol.is admin integrate page).
           PUBLIC_POLIS_SITE_ID: ${{ vars.PUBLIC_POLIS_SITE_ID }}
@@ -92,7 +94,7 @@ jobs:
           pages=$(find site/dist -name index.html | wc -l)
           echo "Built site: ${size} MB, ${pages} pages" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$size" -gt 500 ]; then
-            echo "::error::site/dist is ${size} MB, over the 500 MB budget. Tighten the prerender views (docs/decisions.md)."
+            echo "::error::site/dist is ${size} MB, over the 500 MB budget. Tighten which items get a page (docs/decisions.md)."
             exit 1
           fi
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

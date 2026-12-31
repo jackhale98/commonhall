@@ -5,6 +5,7 @@ import { matterLabel } from '../lib/cities';
 import { formatDate } from '../lib/format';
 import { billHref, href, localMatterFallbackHref, stateBillFallbackHref } from '../lib/paths';
 import { inList, select } from '../lib/rest';
+import { stateBillsByIds } from '../lib/state-data';
 
 interface Item {
   id: string;
@@ -47,18 +48,7 @@ async function load(kind: Kind): Promise<Item[]> {
     }));
   }
   if (kind.type === 'state_bill') {
-    const rows = await select<{
-      id: string;
-      state: string;
-      identifier: string;
-      title: string;
-      latest_action_date: string | null;
-      latest_action_text: string | null;
-    }>('state_bills', {
-      select: 'id,state,identifier,title,latest_action_date,latest_action_text',
-      state: `eq.${kind.state}`,
-      ...byId,
-    });
+    const rows = await stateBillsByIds(ids.slice(0, 200), kind.state);
     return rows.map((b) => ({
       id: b.id,
       label: `${b.state} ${b.identifier}`,

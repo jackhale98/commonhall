@@ -13,6 +13,7 @@ import {
   telHref,
   type StateLegislatorDetail,
 } from '../lib/state-people';
+import { LEGISLATOR_CAP, stateLegislatorRecord, type StateLegislatorRecord } from '../lib/state-data';
 import FollowButton from './FollowButton';
 import Loader from './Loader';
 import MemberPhoto from './MemberPhoto';
@@ -35,22 +36,7 @@ interface SponsoredBill {
 /** One link per site: the repository often lists a site's page under several addresses. */
 const uniqueHosts = (urls: string[]) => urls.filter((u, i) => urls.findIndex((v) => linkHost(v) === linkHost(u)) === i);
 
-const BILL_COLUMNS = 'id,session,identifier,title,latest_action_date,latest_action_text';
 const PAGE = 10;
-/** The most votes or bills loaded for one legislator, newest first (sorted by the database). */
-const CAP = 500;
-
-interface CastVote {
-  option: string;
-  vote: {
-    id: string;
-    vote_date: string | null;
-    motion: string | null;
-    result: string | null;
-    bill: { id: string; identifier: string; title: string } | null;
-  } | null;
-}
-
 const VOTE_WORD: Record<string, string> = { yes: 'Voted yes', no: 'Voted no' };
 
 /**
@@ -61,7 +47,7 @@ export default function StateLegislatorView() {
   const [person, setPerson] = useState<StateLegislatorDetail | null>(null);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [bills, setBills] = useState<SponsoredBill[]>([]);
-  const [votes, setVotes] = useState<CastVote[]>([]);
+  const [votes, setVotes] = useState<StateLegislatorRecord['votes']>([]);
   const [votesShown, setVotesShown] = useState(PAGE);
   const [unity, setUnity] = useState<{ party_votes: number; with_party: number } | null>(null);
   const [shown, setShown] = useState(PAGE);
@@ -77,47 +63,20 @@ export default function StateLegislatorView() {
         select: STATE_LEGISLATOR_COLUMNS,
       });
       if (!row) return setState('missing');
-      const [committeeSeats, sponsorRows, primaryRows, castVotes, unityRows] = await Promise.all([
+      const [committeeSeats, record] = await Promise.all([
         select<Seat>('state_committee_members', {
           person_id: `eq.${id}`,
           select: 'role,committee:state_committees(id,name,chamber,classification)',
         }),
-        select<{ is_primary: boolean; bill: Omit<SponsoredBill, 'primary'> | null }>('state_bill_sponsors', {
-          person_id: `eq.${id}`,
-          select: `is_primary,bill:state_bills(${BILL_COLUMNS})`,
-          order: 'bill(latest_action_date).desc.nullslast,bill_id.asc',
-          limit: CAP,
-        }),
-        // Bills stored before every sponsor was kept still name their main sponsor.
-        select<Omit<SponsoredBill, 'primary'>>('state_bills', {
-          primary_sponsor_id: `eq.${id}`,
-          select: BILL_COLUMNS,
-          order: 'latest_action_date.desc.nullslast,id.asc',
-          limit: CAP,
-        }),
-        // Roll calls are kept for first-class states (Massachusetts, Connecticut).
-        select<CastVote>('state_vote_positions', {
-          person_id: `eq.${id}`,
-          select: 'option,vote:state_votes(id,vote_date,motion,result,bill:state_bills(id,identifier,title))',
-          order: 'vote(vote_date).desc.nullslast,vote_id.asc',
-          limit: CAP,
-        }).catch(() => [] as CastVote[]),
-        select<{ party_votes: number; with_party: number }>('state_party_unity', {
-          person_id: `eq.${id}`,
-          select: 'party_votes,with_party',
-        }).catch(() => []),
+        stateLegislatorRecord(id),
       ]);
-      setVotes(
-        castVotes
-          .filter((v) => v.vote)
-          .sort((a, b) => (b.vote!.vote_date ?? '').localeCompare(a.vote!.vote_date ?? '')),
-      );
-      setCapped(sponsorRows.length === CAP || primaryRows.length === CAP);
-      setUnity(unityRows[0] ?? null);
+      setVotes(record.votes);
+      setCapped(record.sponsored.length >= LEGISLATOR_CAP || record.primary.length >= LEGISLATOR_CAP);
+      setUnity(record.unity);
       const byId = new Map<string, SponsoredBill>();
-      for (const b of primaryRows) byId.set(b.id, { ...b, primary: true });
-      for (const s of sponsorRows)
-        if (s.bill) byId.set(s.bill.id, { ...s.bill, primary: s.is_primary || byId.has(s.bill.id) });
+      for (const b of record.primary) byId.set(b.id, { ...b, primary: true });
+      for (const { is_primary, ...b } of record.sponsored)
+        byId.set(b.id, { ...b, primary: is_primary || byId.has(b.id) });
       setPerson(row);
       setSeats(
         committeeSeats
@@ -232,18 +191,15 @@ export default function StateLegislatorView() {
             {votes.slice(0, votesShown).map((v) => (
               <li>
                 <p class="small muted">
-                  {formatDate(v.vote!.vote_date)} · <strong>{VOTE_WORD[v.option] ?? 'Did not vote yes or no'}</strong>
-                  {v.vote!.result &&
-                    ` · ${v.vote!.result === 'pass' ? 'passed' : v.vote!.result === 'fail' ? 'failed' : v.vote!.result}`}
+                  {formatDate(v.vote_date)} · <strong>{VOTE_WORD[v.option] ?? 'Did not vote yes or no'}</strong>
+                  {v.result && ` · ${v.result === 'pass' ? 'passed' : v.result === 'fail' ? 'failed' : v.result}`}
                 </p>
-                {v.vote!.bill ? (
-                  <p class="state-bill-title">
-                    <a href={stateBillFallbackHref(v.vote!.bill.id)}>
-                      {v.vote!.bill.identifier}: {v.vote!.bill.title}
-                    </a>
-                  </p>
-                ) : null}
-                {v.vote!.motion && <p class="small">{v.vote!.motion}</p>}
+                <p class="state-bill-title">
+                  <a href={stateBillFallbackHref(v.bill_id)}>
+                    {v.identifier}: {v.title}
+                  </a>
+                </p>
+                {v.motion && <p class="small">{v.motion}</p>}
               </li>
             ))}
           </ul>
@@ -264,7 +220,7 @@ export default function StateLegislatorView() {
         ) : (
           <>
             <p class="small muted">
-              {capped && `The ${CAP} with the latest action: `}
+              {capped && `The ${LEGISLATOR_CAP} with the latest action: `}
               {primaryCount.toLocaleString()} as lead sponsor
               {bills.length > primaryCount && `, ${(bills.length - primaryCount).toLocaleString()} as co-sponsor`}
             </p>

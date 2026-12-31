@@ -15,6 +15,7 @@ export * from './federal/events.ts';
 export * from './federal/votes.ts';
 export * from './state/sync-state.ts';
 export * from './state/state-data.ts';
+export * from './state/data-worker-health.ts';
 export * from './state/copy-state-data.ts';
 export * from './state/reps.ts';
 export * from './state/people.ts';

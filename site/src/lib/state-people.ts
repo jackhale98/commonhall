@@ -190,7 +190,9 @@ const longDate = (iso: string) =>
  * sessions ended.
  */
 export function sessionStatus(sessions: StateSession[], today: string, lastAction?: string | null): string | null {
-  const regular = sessions.filter((s) => !s.classification || s.classification === 'primary');
+  const regular = sessions.filter(
+    (s) => !s.classification || s.classification === 'primary' || s.classification === 'regular',
+  );
   const pool = (regular.length ? regular : sessions).filter((s) => s.start_date);
   if (!pool.length) return null;
   const label = (s: StateSession) => s.name || s.identifier;
@@ -200,7 +202,8 @@ export function sessionStatus(sessions: StateSession[], today: string, lastActio
   if (current) {
     const quietSince = new Date(`${today}T12:00:00Z`);
     quietSince.setUTCDate(quietSince.getUTCDate() - QUIET_DAYS);
-    if (lastAction && lastAction < quietSince.toISOString().slice(0, 10)) {
+    // An action from before it began belongs to the last session: this one's bills aren't in yet.
+    if (lastAction && lastAction >= current.start_date! && lastAction < quietSince.toISOString().slice(0, 10)) {
       return `${label(current)}: no bill action since ${longDate(lastAction)}.`;
     }
     return current.end_date
