@@ -32,7 +32,7 @@ async function main() {
       problems.push({
         kind: 'job',
         name: 'data-worker',
-        label: 'Data Worker (state bills)',
+        label: 'Data Worker (bills and roll calls)',
         runner: 'Cloudflare',
         ...worker,
       });

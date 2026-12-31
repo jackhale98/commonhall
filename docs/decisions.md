@@ -2811,3 +2811,42 @@ writes both databases until phase 3 drops the Postgres tables.
   which an empty one never does. They now load when the page is idle.
 - Checked on December 31, 2026: the first page of eight states and the whole list of prebuilt
   bills (4,675) were the same from both databases.
+
+## 148. Congress's bills and roll calls in Cloudflare D1
+
+The next step of moving off Supabase after the state legislatures (§133). Bills with their
+actions, co-sponsors, subjects and committees, roll calls with every position, and the
+members those name are copied to the data Worker's D1 database, and the site and its build
+read them there (`site/src/lib/congress-data.ts`). Members' own pages, committee rosters,
+hearings, nominations and everything people write stay in Supabase for now.
+
+- **Triggers note what changed, and one job sends it.** Five jobs write these tables, so
+  asking each to write twice would miss one sooner or later. A trigger on each table queues
+  the changed item in `private.congress_queue`, in the change's own transaction, and
+  `sync-congress-data` sends whole items every 10 minutes. An item changed while it was being
+  sent stays queued; a crash sends it again; the Worker writes only what differs (rule 4).
+  The migration queues everything once, which is the first copy. No upstream requests.
+- **Failures reach the health check (rule 6).** The job fails when a change has waited over a
+  day, when the Worker refuses one, and when its daily comparison finds a different number of
+  bills, roll calls or positions. `select private.queue_all_congress()` sends everything again.
+- **D1 keeps every Congress whole.** The monthly trim (§134) still thins past Congresses in
+  Supabase, but not an item waiting to be sent, and a thinned item never replaces the full one.
+  A past bill's history and a past roll call's positions therefore stay on the site.
+- **A bill is one row.** Its actions, co-sponsors, subjects and committees are JSON in the
+  row, because its page always shows them together and nothing else reads them one by one.
+  Positions have their own table, for a member's votes.
+- **Search** uses an FTS5 index with word stems, and three-letter pieces for misspellings, as
+  `search_bills` did with Postgres's full-text search and `pg_trgm`. Filters now apply before
+  the limit of 200 matches, so a party or status filter no longer looks at only the best 200.
+- **Size.** 122 MB for the 119th Congress (21,060 bills, 1,744 roll calls, 421,950 positions),
+  so about 300 MB with the states, under the 1.5 GB alarm (§146). About 1.7 million rows,
+  indexes included, are written once.
+- **Postgres stays the working store.** The sync jobs compare against it and the feed, stats
+  and search functions there still read it. Its copy can go once those jobs move too, and
+  until then going back is a revert of the site.
+- **An outage has the same two alarms as §147:** the build fails when the Worker is down or
+  holds no bills, and the last site stays up.
+- **Released in two steps:** the tables and the job first, the site once the job's daily
+  comparison has passed.
+- Checked on December 31, 2026 against a full copy: the same 2,948 prebuilt bills, the same
+  vote, party-line and co-sponsor figures for every member, and the same text on 59 pages.

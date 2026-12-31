@@ -37,10 +37,11 @@ Everything but one piece runs on free tiers:
 - the GitHub repository (the site is served by GitHub Pages);
 - a free [Supabase](https://supabase.com) project (database, sign-in, scheduled jobs);
 - a [Cloudflare](https://cloudflare.com) account for the data Worker, which keeps
-  state legislature data in D1 ([decisions §133](decisions.md)). CommonHall uses the
+  bills and roll calls, from Congress and the states, in D1 (decisions
+  [§133 and §148](decisions.md)). CommonHall uses the
   $5-a-month Workers Paid plan. The free plan's daily D1 limits (100,000 rows written,
   5 million read) are enough for a small fork but not for the first national load;
-  the site reads state bills only from the Worker, so without one it shows none;
+  the site reads bills and roll calls only from the Worker, so without one it shows none;
 - a free [Congress.gov API key](https://api.congress.gov/sign-up/) and a free
   [Open States API key](https://open.pluralpolicy.com/accounts/profile/);
 - recommended: a free SMTP provider (for example Resend or Brevo) for sign-in emails;
@@ -146,7 +147,7 @@ now**; the others can be set any time:
 | --- | --- | --- |
 | `PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | Yes for the live site. Empty = demo build |
 | `PUBLIC_SUPABASE_ANON_KEY` | the publishable (anon) key from Project Settings → API Keys | Yes for the live site |
-| `PUBLIC_STATE_DATA_URL` | your data Worker's address (`https://data.<domain>`) | For state bills: without it a fork shows none. CommonHall's own repository uses `https://data.commonhall.org` |
+| `PUBLIC_STATE_DATA_URL` | your data Worker's address (`https://data.<domain>`) | For bills and roll calls: without it a fork shows none. CommonHall's own repository uses `https://data.commonhall.org` |
 | `PUBLIC_SITE_NAME` | the name in the header and page titles | No (default "CommonHall") |
 | `PUBLIC_POLIS_SITE_ID` | your Pol.is site id (`polis_…`) | No; turns on discussions (in the demo, the examples are an open preview without sign-in) |
 | `PUBLIC_OPEN_PARTICIPATION` | `false` to require sign-in for discussions | No; leave unset for open participation |
@@ -243,8 +244,10 @@ npx supabase secrets set \
   two hourly limits apart.
 - `STATE_DATA_URL` and `STATE_DATA_TOKEN`: the data Worker's address (e.g.
   `https://data.commonhall.org`) and the `STATE_DATA_TOKEN` you set in GitHub. With
-  both set, `sync-state` also writes state legislature data to Cloudflare D1, which the site
-  reads ([decisions §133](decisions.md)); without them it writes to Postgres only.
+  both set, `sync-state` also writes state legislature data to Cloudflare D1, and
+  `sync-congress-data` sends it Congress's bills, roll calls and members. The site reads
+  them there (decisions [§133 and §148](decisions.md)); without the secrets they reach
+  Postgres only.
 - Optional tuning: `FEC_HOURLY_CAP`, `SYNC_FEDERAL_RUN_CAP`, `SYNC_TIME_LIMIT_MS`,
   `OPENSTATES_DAILY_BUDGET`, `OPENSTATES_MIN_INTERVAL_MS`.
 
@@ -354,7 +357,8 @@ Common problems:
 1. **Federal backfill:** Actions → "Backfill" → Run workflow. It loads members,
    every bill and every roll call of the current Congress, pausing at the hourly
    API limit and re-dispatching itself until done (roughly a day). The 10-minute
-   `sync-federal` job then keeps it current.
+   `sync-federal` job then keeps it current, and `sync-congress-data` sends all of it to
+   the data Worker as it arrives. The site build fails until some bills are there.
 2. **Boston council districts** (once, and again after redistricting): Actions →
    "Load council districts" → Run workflow. It downloads the Analyze Boston layer
    into PostGIS using the `SUPABASE_DB_URL` secret. (Or locally:
