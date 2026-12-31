@@ -2759,3 +2759,10 @@ last. Each switch on the live site is approved by the owner first.
   subcommittees. Hearings link to the committee and subcommittee holding them.
 - **The section row on long pages stays under the header** and marks the section being
   read. Links scroll there smoothly, and jump for people who ask for reduced motion.
+
+## 145. Maintainers can clear the requests for an item
+
+Requests under **People asked about** could only be answered with a discussion, so tests and
+items that won't get one stayed forever. **Remove** deletes an item's requests, signed in and
+signed out, up to the newest one the maintainer saw. They are deleted instead of hidden, so
+there is no second list to keep, and the item returns by itself if someone asks again.

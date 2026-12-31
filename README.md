@@ -404,7 +404,7 @@ Anyone can press "Ask for a public discussion" on an item's page, signed in or
 not. The admin page lists requested items that have no discussion yet under **People
 asked about**, most requested first (never who asked). **Start a discussion** fills in
 the form for one. Once a discussion exists for an item (even a draft), its requests
-move to the folded list below.
+move to the folded list below. **Remove** clears an item's requests.
 
 **While it runs**
 

@@ -95,7 +95,8 @@ the item and nothing else, through `set_anonymous_discussion_request`; the table
 is not readable by anyone. At most 300 new anonymous requests an hour are
 accepted site-wide, so a script cannot flood the counts. The admin page's
 **People asked about** list combines both and leaves out items that already have a
-discussion (those are folded below it).
+discussion (those are folded below it). **Remove** clears an item's requests, for tests and
+items that won't get a discussion; nobody is told, and it comes back if someone asks again.
 
 ## Residency
 

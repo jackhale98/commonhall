@@ -112,7 +112,7 @@ export default function AdminDiscussions() {
   // The form is shut until it is asked for. `editing` is the id being changed, null for a new one.
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ id: string; about: 'open' | 'delete' } | null>(null);
+  const [asking, setAsking] = useState<{ id: string; about: 'open' | 'delete' | 'requests' } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
@@ -224,6 +224,20 @@ export default function AdminDiscussions() {
     ).then((ok) => {
       if (ok && editing === d.id) close();
     });
+
+  /** Clear the requests for one item, up to the newest one shown here. */
+  const clearRequests = (r: RequestRow) =>
+    change(
+      (client) =>
+        client
+          .rpc('clear_discussion_requests', {
+            p_target_type: r.target_type,
+            p_target_id: r.target_id,
+            p_until: r.latest,
+          })
+          .then(({ data, error }) => ({ data: data ? [data] : [], error })),
+      `Removed ${names.get(targetKey({ type: r.target_type, id: r.target_id }))?.label ?? r.target_id} from the list. It comes back if someone asks again.`,
+    );
 
   const startNew = (t: Target | null = null) => {
     setMessage(null);
@@ -477,6 +491,8 @@ export default function AdminDiscussions() {
           <ul class="list">
             {waiting.map((r) => {
               const t = { type: r.target_type, id: r.target_id };
+              const label = names.get(targetKey(t))?.label ?? t.id;
+              const ask = asking?.about === 'requests' && asking.id === targetKey(t);
               return (
                 <li key={targetKey(t)}>
                   <div class="admin-row">
@@ -487,11 +503,36 @@ export default function AdminDiscussions() {
                       </p>
                     </div>
                     <div class="admin-acts">
-                      <button type="button" onClick={() => startNew(t)}>
+                      <button type="button" aria-label={`Start a discussion on ${label}`} onClick={() => startNew(t)}>
                         Start a discussion
+                      </button>
+                      <button
+                        type="button"
+                        class="danger"
+                        disabled={busy}
+                        aria-label={`Remove ${label}`}
+                        aria-expanded={ask}
+                        onClick={() => setAsking({ id: targetKey(t), about: 'requests' })}
+                      >
+                        Remove
                       </button>
                     </div>
                   </div>
+                  {ask && (
+                    <Confirm
+                      title="Remove this from the list?"
+                      yes="Remove it"
+                      danger
+                      busy={busy}
+                      onYes={() => clearRequests(r)}
+                      onNo={() => setAsking(null)}
+                    >
+                      <p class="small">
+                        This clears {count(r.requests, 'request')}, and the count on the item’s page. Nobody is told,
+                        and anyone can ask again.
+                      </p>
+                    </Confirm>
+                  )}
                 </li>
               );
             })}

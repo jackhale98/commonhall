@@ -177,6 +177,30 @@ describe('discussions', () => {
     expect(after!.n).toBe(0);
   });
 
+  it('lets only maintainers clear the requests for an item, and only those they saw', async () => {
+    const admin = await createUser(sql);
+    await sql`insert into public.admins (user_id, role) values (${admin}, 'admin')`;
+    const user = await createUser(sql);
+    const target = '119-hr-77002';
+    await sql`delete from public.discussion_requests_anon where target_id = ${target}`;
+    await sql`insert into public.discussion_requests (user_id, target_type, target_id, created_at)
+              values (${user}, 'bill', ${target}, now() - interval '2 hours'), (${user}, 'bill', '119-hr-77003', now())`;
+    await sql`insert into public.discussion_requests_anon (client_id, target_type, target_id, created_at)
+              values (gen_random_uuid(), 'bill', ${target}, now() - interval '1 hour'), (gen_random_uuid(), 'bill', ${target}, now())`;
+    const clear = (tx: typeof sql) =>
+      tx`select public.clear_discussion_requests('bill', ${target}, now() - interval '30 minutes') as n`;
+    const byUser = await asUser(sql, user, (tx) => clear(tx as never)).catch((e: Error) => e);
+    expect(String(byUser)).toMatch(/Only maintainers/);
+    const byAnon = await asAnon(sql, (tx) => clear(tx as never)).catch((e: Error) => e);
+    expect(String(byAnon)).toMatch(/permission denied/);
+    const [cleared] = await asUser(sql, admin, (tx) => clear(tx as never));
+    expect(cleared!.n).toBe(2);
+    // The one that came after stays, and so does the same person's request for another bill.
+    const [left] = await asAnon(sql, (tx) => tx`select public.discussion_request_count('bill', ${target}) as n`);
+    expect(left!.n).toBe(1);
+    expect(await sql`select 1 from public.discussion_requests where user_id = ${user}`).toHaveLength(1);
+  });
+
   it('keeps requests private but publishes their count', async () => {
     const [a, b, admin] = [await createUser(sql), await createUser(sql), await createUser(sql)];
     await sql`insert into public.admins (user_id) values (${admin})`;
