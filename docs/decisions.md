@@ -2828,3 +2828,41 @@ hearings, nominations and everything people write stay in Supabase for now.
   once every bill in D1 had been compared with Supabase and matched.
 - Checked on December 31, 2026 against a full copy: the same 2,948 prebuilt bills, the same
   vote, party-line and co-sponsor figures for every member, and the same text on 59 pages.
+
+## 149. The rest of the public data in Cloudflare D1
+
+After the state legislatures (§133) and Congress's bills (§148), the other public tables:
+committees and hearings, campaign finance, nominations, executive orders, courts, state
+legislators, committees, sessions and budgets, and everything about the cities. 43 tables,
+140,000 rows. The site and its build read all of it from the data Worker, so Supabase answers
+only for what people write: accounts, follows, the feed, discussions and requests, plus the
+status page's `data_status` and `data_coverage`.
+
+- **One mechanism for every table.** A copy, an ingest and an address for each of 43 small
+  tables would be the same code 43 times. `workers/data/src/tables.ts` lists each table's
+  columns, key and group; the ingest and the reads work from that list. A test compares it
+  with the D1 migration and with Supabase, so a column added on one side only fails CI.
+- **Rows travel in groups** that share a value (a committee's members, a meeting's agenda),
+  queued by trigger as in §148 and replaced whole, so a deleted row disappears in D1 too. An
+  update that touches only a bookkeeping time queues nothing. `sync-public-data` sends the
+  queue every 10 minutes, compares the counts once a day, and fails if they differ or a change
+  has waited over a day (rule 6). `select private.queue_all_public_data()` sends everything
+  again. The first copy queues one table at a time, so the queue stays under about 3 MB in a
+  Postgres database that is nearly full.
+- **Reads keep PostgREST's filters** (`/v1/t/<table>?state=eq.MA&order=name.asc`), so the pages
+  changed little. Only listed tables and columns can be named, every value is bound, an
+  unknown filter is refused rather than ignored, and a request returns at most 5,000 rows. The
+  usual cache and limit of 120 uncached reads a minute per address apply (rule 7).
+- **Council matters have their own address**, which answers the list, its total and the menus'
+  counts in one request instead of two, with a word search like the bills'.
+- **A build reads each table once** and sorts it out by city itself: about 75 requests, 26 MB.
+- **D1 has no geometry.** Council district outlines are copied as the simplified GeoJSON the
+  maps already used; the address lookup still uses PostGIS.
+- **Size.** 53 MB, so about 350 MB in all, under the 1.5 GB alarm (§146).
+- **Adding a table** is a D1 migration, a line in `tables.ts`, and
+  `select private.copy_public_table('name', 'group_column')` in a Postgres migration. Deploy
+  the Worker first.
+- **Released in two steps,** as §148: the tables and the job, then the site once D1 matches.
+- Checked on December 31, 2026 against a full copy: every row and column of the 43 tables and
+  the members the same; the same 11,703 pages, differing only in the order of items that tie;
+  the same matches for ten council searches but one (a word stem).

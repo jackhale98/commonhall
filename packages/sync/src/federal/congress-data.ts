@@ -6,7 +6,7 @@
  * past Congresses (trim_past_congresses); an item thinned here is never sent again, so D1
  * keeps the full one. No upstream requests.
  */
-import { HttpClient, type FetchLike } from '@civic/congress-client';
+import { DataWorkerClient } from '../data-worker-client.ts';
 import type { Sql } from '../db.ts';
 import type { JobRun } from '../job.ts';
 
@@ -24,15 +24,6 @@ const BATCH = 30;
 /** A change that waited this long means the job is not keeping up. */
 const LATE = '1 day';
 
-export interface CongressDataOptions {
-  /** e.g. https://data.commonhall.org */
-  baseUrl: string;
-  /** The Worker's INGEST_TOKEN. */
-  token: string;
-  fetch?: FetchLike;
-  sleep?: (ms: number) => Promise<void>;
-}
-
 interface Counts {
   congress: number;
   bills: number;
@@ -40,26 +31,7 @@ interface Counts {
   positions: number;
 }
 
-export class CongressDataClient {
-  private readonly http: HttpClient;
-  private readonly baseUrl: string;
-
-  constructor(options: CongressDataOptions) {
-    if (!options.token) throw new Error('CongressDataClient requires a token');
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.http = new HttpClient({
-      fetch: options.fetch,
-      sleep: options.sleep,
-      maxAttempts: 3,
-      headers: { authorization: `Bearer ${options.token}` },
-    });
-  }
-
-  private async post<T>(path: string, body: string): Promise<T> {
-    const response = await this.http.post(`${this.baseUrl}${path}`, body, 'application/json', 'application/json');
-    return (await response.json()) as T;
-  }
-
+export class CongressDataClient extends DataWorkerClient {
   /** Send a batch as Postgres wrote it (JSON text); returns rows written. */
   async ingest(batch: string): Promise<number> {
     return (await this.post<{ written: number }>('/v1/ingest/congress', batch)).written;

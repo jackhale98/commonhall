@@ -312,6 +312,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | --- | --- | --- |
 | `sync-federal` | every 10 minutes | New roll-call votes and changed bills (for the first two months of a new Congress, the one that just ended too); writes feed events; once a day, Congress.gov's count of the Congress's bills (to tell when ours are still loading) |
 | `sync-congress-data` | every 10 minutes | Sends changed bills, roll calls and members from Supabase to Cloudflare D1, which the site reads and which keeps every Congress whole; compares the two once a day, and fails if they differ or a change has waited over a day |
+| `sync-public-data` | every 10 minutes | Sends the rest of the public data as it changes (committees and hearings, courts, orders, nominations, state legislators, committees and budgets, and the cities) from Supabase to Cloudflare D1, which the site will read next; the same daily comparison and one-day alarm |
 | `sync-members` | daily | Members of Congress |
 | `sync-committees` | hourly | Congressional committee rosters (daily), hearings and markups, and older bills' committee referrals and constitutional authority statements |
 | `sync-finance` | hourly | Campaign finance summaries from OpenFEC for members whose figures are over a week old |
