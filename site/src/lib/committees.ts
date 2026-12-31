@@ -45,8 +45,6 @@ export interface CommitteeMeeting {
 
 export const COMMITTEE_COLUMNS = 'code,parent_code,chamber,name,url,jurisdiction,phone';
 export const COMMITTEE_MEMBER_COLUMNS = 'committee_code,member_id,side,rank,title';
-export const BILL_COMMITTEE_COLUMNS =
-  'bill_id,committee_code,committee_name,referred_date,reported_date,last_action_date,last_action_text';
 export const COMMITTEE_MEETING_COLUMNS =
   'id,chamber,date,title,meeting_type,status,location,committee_codes,committee_names,witnesses,bill_ids,video_url,url';
 

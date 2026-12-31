@@ -2,8 +2,9 @@ import { safeUrl } from '@civic/congress-client/safe-url';
 import { useEffect, useState } from 'preact/hooks';
 import { onDemand } from '../lib/functions';
 import { memberRole, partyClass, partyLabel } from '../lib/format';
+import { findBills } from '../lib/congress-data';
 import { select } from '../lib/rest';
-import { BILL_LIST_COLUMNS, MEMBER_COLUMNS, type BillListItem as Bill, type Member } from '../lib/types';
+import { MEMBER_COLUMNS, type BillListItem as Bill, type Member } from '../lib/types';
 import BillListItem from './BillListItem';
 import FollowButton from './FollowButton';
 import MemberPhoto from './MemberPhoto';
@@ -30,12 +31,7 @@ export default function MemberFallback() {
       try {
         const [member] = await select<Member>('members', { bioguide_id: `eq.${id}`, select: MEMBER_COLUMNS });
         if (member) {
-          const sponsored = await select<Bill>('bills', {
-            sponsor_id: `eq.${id}`,
-            select: BILL_LIST_COLUMNS,
-            order: 'latest_action_date.desc.nullslast',
-            limit: 20,
-          });
+          const { rows: sponsored } = await findBills({ sponsor: id, limit: 20 });
           setView({ member, sponsored, source: 'database' });
           setState('ready');
           return;

@@ -1,17 +1,16 @@
 /**
- * Build-time data, fetched once per build from Supabase (anon key, public read)
- * and shared by every page through module-level caches.
+ * Build-time data, fetched once per build from Supabase (anon key, public read) and the
+ * data Worker (bills, roll calls, state bills), and shared by every page through
+ * module-level caches.
  *
- * With no Supabase configured (a fresh fork, CI on pull requests) everything is
+ * With neither configured (a fresh fork, CI on pull requests) everything is
  * empty and the build still succeeds.
  */
 import demoData from '../data/demo.json';
 import {
-  BILL_COMMITTEE_COLUMNS,
   COMMITTEE_COLUMNS,
   COMMITTEE_MEETING_COLUMNS,
   COMMITTEE_MEMBER_COLUMNS,
-  type BillCommittee,
   type Committee,
   type CommitteeMeeting,
   type CommitteeMember,
@@ -33,7 +32,20 @@ import type { UnityRow } from './insights';
 import { STATE_COMMITTEE_COLUMNS, type StateCommittee, type StateExecutive, type StateSession } from './state-people';
 import { DEMO } from './config';
 import { STATE_BILL_FILLER } from './state-filler';
-import { hasStateData, listStateBills, notableStateBills, stateBillsByIds, stateSessionCounts } from './state-data';
+import {
+  allBills,
+  allVotes,
+  billReferrals,
+  findBills,
+  memberStats,
+  movingBills,
+  wholeBills,
+  type MemberStats,
+  type VoteRow,
+  type WholeBill,
+} from './congress-data';
+import { hasDataWorker } from './data-worker';
+import { listStateBills, notableStateBills, stateBillsByIds, stateSessionCounts } from './state-data';
 import { sessionChoices, type SessionChoice } from './state-sessions';
 import { TOWN_BUDGET_COLUMNS, type StateBudgetLine, type StateBudgetTotal, type TownBudget } from './state-budget';
 import { AREA_COLUMNS, type AgencyBudget, type AreaSpending, type MtsLineRow } from './federal-budget';
@@ -77,8 +89,6 @@ import { RestError, inList, rpc, select as restSelect, selectAll as restSelectAl
 import type { CoverageRow } from './freshness';
 import type { StatusRow } from './status';
 import {
-  BILL_LIST_COLUMNS,
-  BILL_PAGE_COLUMNS,
   LOCAL_MATTER_COLUMNS,
   LOCAL_OFFICIAL_COLUMNS,
   MEMBER_COLUMNS,
@@ -177,13 +187,23 @@ function select<T>(table: string, params: Params = {}): Promise<T[]> {
   return DEMO ? Promise.resolve(demoQuery<T>(table, params)) : restSelect<T>(table, params);
 }
 
+/** Fetch rows for many ids with `in.(…)` filters, 150 ids per request. */
+async function selectByIds<T>(table: string, column: string, ids: string[], params: Params): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    out.push(...(await selectAll<T>(table, { ...params, [column]: inList(ids.slice(i, i + 150)) })));
+  }
+  return out;
+}
+
 const congress = DEMO
   ? { shown: Math.max(...DEMO_TABLES.bills!.map((b) => Number(b.congress))), upcoming: null }
   : await shownCongress(
       new Date(),
       async (table, number, atLeast) =>
-        (await select<{ id: string }>(table, { select: 'id', congress: `eq.${number}`, limit: atLeast })).length >=
-        atLeast,
+        (table === 'bills'
+          ? (await findBills({ congress: number, limit: 1 })).total
+          : (await allVotes(number)).length) >= atLeast,
     );
 
 /** The Congress the site's lists, counts and votes are about. */
@@ -216,17 +236,16 @@ export const loadMembers = memo(async () => {
 });
 
 /**
- * Every current-Congress bill, list columns only (lists, counts, search). Summaries,
- * links and the other page fields come only for bills with their own page
- * (loadPrerenderBills): the full set read for all ~20,000 bills tripled what each
- * build downloads from Supabase.
+ * Every current-Congress bill, list columns only (lists, counts, search), latest action
+ * first. Summaries, links and the other page fields come only for bills with their own
+ * page (loadPrerendered).
  */
-export const loadBills = memo(async () => {
-  const rows = await selectAll<Bill>('bills', {
-    select: DEMO ? BILL_PAGE_COLUMNS : BILL_LIST_COLUMNS,
-    congress: `eq.${CURRENT_CONGRESS}`,
-    order: 'latest_action_date.desc.nullslast,id.asc',
-  });
+export const loadBills = memo(async (): Promise<Bill[]> => {
+  const rows = DEMO
+    ? demoQuery<Bill>('bills', { congress: `eq.${CURRENT_CONGRESS}` })
+    : ((await allBills(CURRENT_CONGRESS)) as Bill[]);
+  // An empty answer means the Worker lost its data: keep the site that is up.
+  if (hasDataWorker && rows.length === 0) throw new Error('The data Worker holds no bills in Congress');
   return MAX_BILL_PAGES ? rows.slice(0, MAX_BILL_PAGES) : rows;
 });
 
@@ -242,99 +261,78 @@ export const loadFundingBills = memo(async (): Promise<FundingBill[]> => {
     return c !== null && years.includes(c.year);
   });
   if (candidates.length === 0) return [];
-  const extra = new Map(
-    (
-      await select<{ id: string; summary_text: string | null; law_number: string | null }>('bills', {
-        select: 'id,law_number',
-        id: `in.(${candidates.map((b) => b.id).join(',')})`,
-      })
-    ).map((r) => [r.id, r]),
-  );
   const wordy = candidates.filter((b) => classify(b)!.kind !== 'regular').map((b) => b.id);
-  const summaries = wordy.length
-    ? new Map(
-        (
-          await select<{ id: string; summary_text: string | null }>('bills', {
-            select: 'id,summary_text',
-            id: `in.(${wordy.join(',')})`,
-          })
-        ).map((r) => [r.id, r.summary_text]),
-      )
-    : new Map<string, string | null>();
+  const summaries = new Map(
+    (DEMO ? candidates : await wholeBills(wordy)).map((b) => [b.id, b.summary_text ?? null] as const),
+  );
   return candidates.map((b) => ({
     ...b,
-    law_number: extra.get(b.id)?.law_number ?? null,
-    summary_text: summaries.get(b.id) ?? null,
+    law_number: b.law_number ?? null,
+    summary_text: wordy.includes(b.id) ? (summaries.get(b.id) ?? null) : null,
   }));
 });
 
 // ---- Hybrid rendering: only notable items get prerendered pages -----------
 
-/** Ids with a prerendered page. In demo mode every item in the snapshot is prerendered. */
-export const loadPrerenderedBillIds = memo(async () => {
-  if (DEMO) return new Set((await loadBills()).map((b) => b.id));
-  const rows = await selectAll<{ id: string }>('bills_prerender', {
-    select: 'id',
-    congress: `eq.${CURRENT_CONGRESS}`,
-    order: 'id.asc',
-  });
-  return new Set(rows.map((r) => r.id));
-});
-
-export const loadPrerenderBills = memo(async () => {
-  const ids = await loadPrerenderedBillIds();
-  if (DEMO) return (await loadBills()).filter((b) => ids.has(b.id));
-  // Page columns for just these bills, in the list's order (latest action first).
-  const full = new Map(
-    (await selectByIds<Bill>('bills', 'id', [...ids], { select: BILL_PAGE_COLUMNS, order: 'id.asc' })).map((b) => [
-      b.id,
-      b,
-    ]),
-  );
-  return (await loadBills()).filter((b) => full.has(b.id)).map((b) => full.get(b.id)!);
-});
-
-/** Fetch rows for many ids with `in.(…)` filters, 150 ids per request. */
-async function selectByIds<T>(table: string, column: string, ids: string[], params: Params): Promise<T[]> {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += 150) {
-    out.push(...(await selectAll<T>(table, { ...params, [column]: inList(ids.slice(i, i + 150)) })));
+/**
+ * Bills with a prebuilt page, whole: the ones that moved past committee, and any with a
+ * published discussion or two or more followers. In demo mode, every bill in the snapshot.
+ */
+const loadPrerendered = memo(async (): Promise<WholeBill[]> => {
+  if (DEMO) {
+    const of = <T extends { bill_id: string }>(table: string, id: string) =>
+      demoQuery<T>(table, { bill_id: `eq.${id}` });
+    return (await loadBills()).map((b) => ({
+      ...b,
+      actions: of<BillAction>('bill_actions', b.id),
+      cosponsors: of<Cosponsor>('bill_cosponsors', b.id),
+      subjects: of<{ bill_id: string; subject: string }>('bill_subjects', b.id).map((s) => s.subject),
+    }));
   }
-  return out;
-}
-
-const prerenderIds = async () => [...(await loadPrerenderedBillIds())];
-
-export const loadActions = memo(async () => {
-  const rows = await selectByIds<BillAction>('bill_actions', 'bill_id', await prerenderIds(), {
-    select: 'bill_id,seq,action_date,text,chamber,source_system',
-    order: 'bill_id.asc,seq.asc',
-  });
-  return groupBy(rows, (r) => r.bill_id);
+  const [moving, followed, discussions] = await Promise.all([
+    movingBills(CURRENT_CONGRESS),
+    selectAll<{ target_id: string }>('followed_targets', {
+      select: 'target_id',
+      target_type: 'eq.bill',
+      followers: 'gte.2',
+      order: 'target_id.asc',
+    }),
+    loadDiscussions(),
+  ]);
+  const byId = new Map(moving.map((b) => [b.id, b]));
+  const wanted = [
+    ...followed.map((f) => f.target_id),
+    ...discussions.filter((d) => d.target_type === 'bill').map((d) => d.target_id!),
+  ].filter((id) => id?.startsWith(`${CURRENT_CONGRESS}-`) && !byId.has(id));
+  for (const b of await wholeBills([...new Set(wanted)])) byId.set(b.id, b);
+  // In the list's order (latest action first).
+  return (await loadBills()).flatMap((b) => byId.get(b.id) ?? []);
 });
 
-export const loadCosponsors = memo(async () => {
-  const rows = await selectByIds<Cosponsor>('bill_cosponsors', 'bill_id', await prerenderIds(), {
-    select: 'bill_id,member_id,sponsored_date,withdrawn_date,is_original',
-    order: 'bill_id.asc,member_id.asc',
-  });
-  return groupBy(rows, (r) => r.bill_id);
-});
+/** Ids with a prerendered page. */
+export const loadPrerenderedBillIds = memo(async () => new Set((await loadPrerendered()).map((b) => b.id)));
 
-export const loadSubjects = memo(async () => {
-  const rows = await selectByIds<{ bill_id: string; subject: string }>(
-    'bill_subjects',
-    'bill_id',
-    await prerenderIds(),
-    {
-      select: 'bill_id,subject',
-      order: 'bill_id.asc,subject.asc',
-    },
-  );
-  const map = new Map<string, string[]>();
-  for (const r of rows) map.set(r.bill_id, [...(map.get(r.bill_id) ?? []), r.subject]);
-  return map;
-});
+export const loadPrerenderBills = memo(async (): Promise<Bill[]> =>
+  (await loadPrerendered()).map(({ actions: _a, cosponsors: _c, subjects: _s, ...bill }) => bill),
+);
+
+/** Each prebuilt bill's history, cosponsors and subjects, by bill id. */
+export const loadActions = memo(
+  async () =>
+    new Map(
+      (await loadPrerendered()).map((b) => [b.id, b.actions.map((a) => ({ bill_id: b.id, ...a }) as BillAction)]),
+    ),
+);
+export const loadCosponsors = memo(
+  async () =>
+    new Map(
+      (await loadPrerendered()).map((b) => [b.id, b.cosponsors.map((c): Cosponsor => ({ bill_id: b.id, ...c }))]),
+    ),
+);
+export const loadSubjects = memo(async () => new Map((await loadPrerendered()).map((b) => [b.id, b.subjects])));
+
+/** Votes cast, votes with the party and cosponsorships of every member this Congress. */
+const loadMemberStats = memo(() => memberStats(CURRENT_CONGRESS));
 
 /** Active cosponsorships per member this Congress. */
 export const loadCosponsorCounts = memo(async () => {
@@ -345,12 +343,7 @@ export const loadCosponsorCounts = memo(async () => {
     }
     return counts;
   }
-  const rows = await selectAll<{ member_id: string; cosponsored: number }>('member_cosponsor_counts', {
-    select: 'member_id,cosponsored',
-    congress: `eq.${CURRENT_CONGRESS}`,
-    order: 'member_id.asc',
-  });
-  return new Map(rows.map((r) => [r.member_id, r.cosponsored]));
+  return new Map((await loadMemberStats()).cosponsored.map((r) => [r.member_id, r.cosponsored]));
 });
 
 /** Bills each member sponsored this Congress, newest activity first. */
@@ -368,32 +361,26 @@ export const loadPolicyAreas = memo(async () => {
   return [...new Set(bills.map((b) => b.policy_area).filter((p): p is string => Boolean(p)))].sort();
 });
 
-export interface VoteSummary {
-  id: string;
-  chamber: 'house' | 'senate';
-  roll_number: number;
-  date: string | null;
-  question: string | null;
-  result: string | null;
-  bill_id: string | null;
-  /** The official title ("On Passage: H.R. 1, One Big Beautiful Bill Act"); what the vote was on. */
-  title?: string | null;
-  /** "1/2", "2/3" or "3/5", where the chamber gives it. */
-  majority_requirement?: string | null;
-  yea_total: number;
-  nay_total: number;
-  present_total: number;
-  not_voting_total: number;
-}
+/** A roll call as the lists show it. The title says what it was on ("On Passage: H.R. 1, …"). */
+export type VoteSummary = Pick<
+  VoteRow,
+  | 'id'
+  | 'chamber'
+  | 'roll_number'
+  | 'date'
+  | 'question'
+  | 'result'
+  | 'bill_id'
+  | 'yea_total'
+  | 'nay_total'
+  | 'present_total'
+  | 'not_voting_total'
+> &
+  Partial<Pick<VoteRow, 'title' | 'majority_requirement' | 'nomination_id'>>;
 
 /** Every roll call this Congress, newest first. */
-export const loadVotes = memo(async () =>
-  selectAll<VoteSummary>('votes', {
-    select:
-      'id,chamber,roll_number,date,question,title,result,bill_id,majority_requirement,yea_total,nay_total,present_total,not_voting_total',
-    congress: `eq.${CURRENT_CONGRESS}`,
-    order: 'date.desc.nullslast,id.desc',
-  }),
+export const loadVotes = memo(async (): Promise<VoteSummary[]> =>
+  DEMO ? demoQuery<VoteSummary>('votes', { congress: `eq.${CURRENT_CONGRESS}` }) : allVotes(CURRENT_CONGRESS),
 );
 
 /** Each vote with what it was on (the bill's number and short title, or a nominee). */
@@ -411,17 +398,10 @@ export const loadVotesByBill = memo(async () => {
   );
 });
 
-export interface VoteStats {
-  member_id: string;
-  total_votes: number;
-  votes_cast: number;
-  missed: number;
-  with_party: number;
-  party_line_votes: number;
-}
-
 export const loadVoteStats = memo(async () => {
-  const rows = await selectAll<VoteStats>('member_vote_stats', { congress: `eq.${CURRENT_CONGRESS}` });
+  const rows = DEMO
+    ? demoQuery<MemberStats['votes'][number]>('member_vote_stats', { congress: `eq.${CURRENT_CONGRESS}` })
+    : (await loadMemberStats()).votes;
   return new Map(rows.map((r) => [r.member_id, r]));
 });
 
@@ -738,7 +718,7 @@ export const loadStateBillSessions = memo(async (): Promise<Map<string, SessionC
     }
     return sessionChoices([...counts.values()], new Map());
   }
-  if (!hasStateData) return new Map();
+  if (!hasDataWorker) return new Map();
   const counts = await stateSessionCounts();
   // An empty answer means the Worker lost its data: keep the site that is up.
   if (counts.length === 0) throw new Error('The data Worker holds no state bills');
@@ -794,12 +774,7 @@ export const loadPositionsByMember = memo(async () =>
 );
 
 /** Party unity for the current Congress: party-line roll calls and votes with the party, per member and chamber. */
-export const loadPartyUnity = memo(async () =>
-  selectAllOptional<UnityRow>('member_party_unity', {
-    select: 'member_id,congress,chamber,party,party_votes,with_party',
-    congress: `eq.${CURRENT_CONGRESS}`,
-  }),
-);
+export const loadPartyUnity = memo(async (): Promise<UnityRow[]> => (DEMO ? [] : (await loadMemberStats()).unity));
 
 /** Campaign finance (FEC) per member, keyed by bioguide ID. */
 export const loadMemberFinance = memo(
@@ -834,12 +809,7 @@ export const loadNominations = memo(async () =>
 /** Senate roll calls on nominations, grouped by nomination id (newest first). */
 export const loadVotesByNomination = memo(async () =>
   groupBy(
-    await selectAllOptional<VoteSummary & { nomination_id: string }>('votes', {
-      select:
-        'id,chamber,roll_number,date,question,result,bill_id,yea_total,nay_total,present_total,not_voting_total,nomination_id',
-      nomination_id: 'not.is.null',
-      order: 'date.desc.nullslast,id.desc',
-    }),
+    (await loadVotes()).filter((v): v is VoteSummary & { nomination_id: string } => Boolean(v.nomination_id)),
     (v) => v.nomination_id,
   ),
 );
@@ -869,11 +839,7 @@ export const loadCommitteeMembers = memo(async () =>
 
 /** Referrals of current-Congress bills, grouped by committee and by bill. */
 export const loadBillCommittees = memo(async () => {
-  const rows = await selectAllOptional<BillCommittee>('bill_committees', {
-    select: BILL_COMMITTEE_COLUMNS,
-    bill_id: `like.${CURRENT_CONGRESS}-*`,
-    order: 'bill_id.asc,committee_code.asc',
-  });
+  const rows = DEMO ? [] : await billReferrals(CURRENT_CONGRESS);
   return { byCommittee: groupBy(rows, (r) => r.committee_code), byBill: groupBy(rows, (r) => r.bill_id) };
 });
 

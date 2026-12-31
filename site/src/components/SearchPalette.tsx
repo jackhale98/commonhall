@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { billLabel } from '@civic/congress-client/ids';
 import { DEMO, hasSupabase } from '../lib/config';
-import { rpc, select } from '../lib/rest';
+import { findBills } from '../lib/congress-data';
+import { select } from '../lib/rest';
 import { stateName } from '../lib/format';
 import { FEATURED_STATES } from '../lib/states';
 import { CITY_LIST } from '../lib/cities';
@@ -28,9 +29,7 @@ const KIND_LABEL: Record<string, string> = {
 
 /** Best-matching bills from the database (the instant index holds only notable bills). */
 async function liveBills(q: string): Promise<Searchable[]> {
-  const rows = await rpc<
-    { congress: number; bill_type: string; number: number; short_title: string | null; title: string }[]
-  >('search_bills', { q, max_results: 5 }, { select: 'congress,bill_type,number,short_title,title' });
+  const { rows } = await findBills({ q, limit: 5 });
   return rows.map((b) => ({
     k: 'bill',
     t:

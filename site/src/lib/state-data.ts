@@ -2,47 +2,10 @@
  * State bills, their histories and roll calls, read from CommonHall's data Worker
  * (workers/data, docs/decisions.md §133 and §147) at build time and by the islands.
  * Everything else about a state (legislators, committees, budgets) is in Supabase
- * (rest.ts). With no Worker configured every read is empty, like rest.ts without Supabase.
+ * (rest.ts).
  */
-import { STATE_DATA_URL } from './config';
+import { get, hasDataWorker, rows } from './data-worker';
 import type { StateBill } from './types';
-
-export const hasStateData = Boolean(STATE_DATA_URL);
-
-export class StateDataError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'StateDataError';
-  }
-}
-
-/**
- * GET JSON from the Worker; null for a 404. A build tries three times, waiting as long as
- * the Worker asks when it says there were too many requests (120 a minute per address).
- * In the browser a failed request fails at once and the page shows its fallback.
- */
-async function get<T>(path: string, params: Record<string, string | number | undefined> = {}): Promise<T | null> {
-  const url = new URL(`${STATE_DATA_URL.replace(/\/$/, '')}${path}`);
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
-  const attempts = import.meta.env.SSR ? 3 : 1;
-  for (let i = 1; ; i++) {
-    const response = await fetch(url, { headers: { accept: 'application/json' } });
-    if (response.ok) return (await response.json()) as T;
-    if (response.status === 404) return null;
-    if ((response.status < 500 && response.status !== 429) || i >= attempts) {
-      const text = await response.text().catch(() => '');
-      throw new StateDataError(response.status, `State data ${response.status} (${path}): ${text.slice(0, 200)}`);
-    }
-    const wait = Number(response.headers.get('retry-after')) || 2 * i;
-    await new Promise((r) => setTimeout(r, Math.min(wait, 60) * 1000));
-  }
-}
-
-const rows = async <T>(path: string, params?: Record<string, string | number | undefined>): Promise<T[]> =>
-  hasStateData ? ((await get<{ rows: T[] }>(path, params))?.rows ?? []) : [];
 
 export interface StateBillPage {
   rows: StateBill[];
@@ -57,7 +20,7 @@ export async function listStateBills(o: {
   limit: number;
   offset?: number;
 }): Promise<StateBillPage> {
-  if (!hasStateData) return { rows: [], total: 0 };
+  if (!hasDataWorker) return { rows: [], total: 0 };
   const { state, session, q, limit, offset } = o;
   return (
     (await get<StateBillPage>('/v1/state-bills', {
@@ -125,7 +88,7 @@ const details = new Map<string, Promise<StateBillRecord | null>>();
 
 /** One bill with its summary, sponsors, history and roll calls. Asked once per page view: two islands use it. */
 export function stateBillRecord(id: string): Promise<StateBillRecord | null> {
-  if (!hasStateData) return Promise.resolve(null);
+  if (!hasDataWorker) return Promise.resolve(null);
   let detail = details.get(id);
   if (!detail) {
     detail = get<StateBillRecord>('/v1/state-bill', { id });
@@ -171,7 +134,7 @@ export interface StateLegislatorRecord {
 
 /** A legislator's sponsored bills, votes and party-line record, from every session held. */
 export async function stateLegislatorRecord(personId: string): Promise<StateLegislatorRecord> {
-  const record = hasStateData ? await get<StateLegislatorRecord>('/v1/state-legislator', { id: personId }) : null;
+  const record = hasDataWorker ? await get<StateLegislatorRecord>('/v1/state-legislator', { id: personId }) : null;
   return record ?? { sponsored: [], primary: [], votes: [], unity: null };
 }
 

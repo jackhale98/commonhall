@@ -1,29 +1,14 @@
 import { useEffect, useState } from 'preact/hooks';
-import { select } from '../lib/rest';
+import { memberVotes, type MemberVoteRow } from '../lib/congress-data';
 import { voteAbout } from '../lib/votes';
 import VoteList, { type VoteListItemData } from './VoteList';
 import Loader from './Loader';
-
-interface Row {
-  vote_id: string;
-  position: VoteListItemData['position'];
-  chamber: 'house' | 'senate';
-  roll_number: number;
-  date: string | null;
-  question: string | null;
-  result: string | null;
-  title: string | null;
-  bill_id: string | null;
-  bill_title: string | null;
-  yea_total: number;
-  nay_total: number;
-}
 
 const FIRST = 3;
 const MORE = 5;
 const BATCH = 15;
 
-const toItem = (d: Row): VoteListItemData => ({
+const toItem = (d: MemberVoteRow): VoteListItemData => ({
   id: d.vote_id,
   chamber: d.chamber,
   roll_number: d.roll_number,
@@ -48,13 +33,7 @@ export default function MemberVotes({ memberId, initial }: { memberId: string; i
   const [error, setError] = useState(false);
 
   const load = (offset: number) =>
-    select<Row>('member_votes', {
-      member_id: `eq.${memberId}`,
-      select: 'vote_id,position,chamber,roll_number,date,question,title,bill_id,bill_title,result,yea_total,nay_total',
-      order: 'date.desc.nullslast,vote_id.desc',
-      limit: BATCH,
-      offset,
-    }).then((data) => {
+    memberVotes([memberId], BATCH, offset).then((data) => {
       setMore(data.length === BATCH);
       return data.map(toItem);
     });

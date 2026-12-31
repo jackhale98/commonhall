@@ -53,7 +53,7 @@ describe('state data', () => {
   it('asks once for a bill two parts of the page need, and again after a failure', async () => {
     let status = 400;
     const { data, asked } = await load('https://data.example', () => json({ bill: { id: id(1) } }, status));
-    await expect(data.stateBillRecord(id(1))).rejects.toThrow(/State data 400/);
+    await expect(data.stateBillRecord(id(1))).rejects.toThrow(/Data Worker 400/);
     status = 200;
     await Promise.all([data.stateBillRecord(id(1)), data.stateBillRecord(id(1))]);
     expect(asked).toHaveLength(2);
@@ -73,7 +73,7 @@ describe('state data', () => {
     expect(await counts).toHaveLength(1);
 
     const down = await load('https://data.example', () => json({ error: 'down' }, 503));
-    const failed = expect(down.data.notableStateBills()).rejects.toThrow(/State data 503/);
+    const failed = expect(down.data.notableStateBills()).rejects.toThrow(/Data Worker 503/);
     await vi.advanceTimersByTimeAsync(10_000);
     await failed;
     expect(down.asked).toHaveLength(3);

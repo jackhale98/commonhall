@@ -1,6 +1,7 @@
 /** What the maintainers' discussions page works out for itself, so nobody has to type an id. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CITIES, cityOf } from './cities';
+import { billsByIds } from './congress-data';
 import { targetLabel } from './discussions';
 import { billDisplayTitle } from './format';
 import { slug } from './paths';
@@ -133,10 +134,9 @@ export async function namesOf(client: SupabaseClient, targets: Target[]): Promis
     }
   };
   await Promise.all([
-    look('bill', 'bills', 'id,title,short_title', 'id', (r) => ({
-      id: String(r.id),
-      title: billDisplayTitle(r as { title: string; short_title: string | null }),
-    })),
+    billsByIds(ids('bill')).then((bills) => {
+      for (const b of bills) names.set(`bill:${b.id}`, { ...names.get(`bill:${b.id}`)!, title: billDisplayTitle(b) });
+    }),
     stateBillsByIds(ids('state_bill')).then((bills) => {
       for (const b of bills)
         names.set(`state_bill:${b.id}`, {

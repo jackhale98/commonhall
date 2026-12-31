@@ -3,19 +3,14 @@ import { savedDistricts } from '../lib/auth';
 import { href, memberHref } from '../lib/paths';
 import { billRecord, type BillVote } from '../lib/rep-votes';
 import { federalReps, type FederalRep } from '../lib/reps';
-import { select } from '../lib/rest';
+import { positionsOnBill } from '../lib/congress-data';
 import MemberPhoto from './MemberPhoto';
 
 interface Props {
+  billId: string;
   sponsorId: string | null;
   cosponsorIds: string[];
   votes: BillVote[];
-}
-
-interface Position {
-  vote_id: string;
-  member_id: string;
-  position: 'yea' | 'nay' | 'present' | 'not_voting';
 }
 
 /**
@@ -23,9 +18,9 @@ interface Position {
  * of Congress sponsored or cosponsored it and how they voted on its roll calls.
  * Nothing otherwise.
  */
-export default function YourRepsOnBill({ sponsorId, cosponsorIds, votes }: Props) {
+export default function YourRepsOnBill({ billId, sponsorId, cosponsorIds, votes }: Props) {
   const [reps, setReps] = useState<FederalRep[]>([]);
-  const [positions, setPositions] = useState<Position[]>([]);
+  const [positions, setPositions] = useState<Awaited<ReturnType<typeof positionsOnBill>>>([]);
 
   useEffect(() => {
     (async () => {
@@ -34,11 +29,10 @@ export default function YourRepsOnBill({ sponsorId, cosponsorIds, votes }: Props
       const found = await federalReps(d);
       if (votes.length && found.length) {
         setPositions(
-          await select<Position>('vote_positions', {
-            select: 'vote_id,member_id,position',
-            vote_id: `in.(${votes.map((v) => v.id).join(',')})`,
-            member_id: `in.(${found.map((r) => r.bioguide_id).join(',')})`,
-          }),
+          await positionsOnBill(
+            billId,
+            found.map((r) => r.bioguide_id),
+          ),
         );
       }
       setReps(found);

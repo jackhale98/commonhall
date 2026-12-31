@@ -1,12 +1,11 @@
-/** Bill search returns its best matches up to this many; filters then narrow those. */
+/** Bill search returns at most this many, the best matches (as in workers/data). */
 export const SEARCH_CAP = 200;
 
 /**
- * The count line for a bill search. The database returns only the best SEARCH_CAP
- * matches, so say so whenever more may exist: at the cap, or once a filter has narrowed them.
+ * The count line for a bill search, which says so at the cap, where more may exist. Filters
+ * apply before the cap.
  */
-export function matchCount(total: number, narrowed: boolean): string {
+export function matchCount(total: number): string {
   const bills = `${total.toLocaleString('en-US')} ${total === 1 ? 'bill' : 'bills'}`;
-  if (narrowed) return `${bills} among the ${SEARCH_CAP} best matches for your words`;
   return total >= SEARCH_CAP ? `The ${SEARCH_CAP} best matches; add a word to narrow them` : `${bills} matching`;
 }

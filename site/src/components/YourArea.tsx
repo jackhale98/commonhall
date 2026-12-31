@@ -7,6 +7,7 @@ import { formatDate, partyLetter } from '../lib/format';
 import type { MyArea } from '../lib/my-area';
 import { cityHref, href, localOfficialHref, memberHref, stateLegislatorHref, voteHref } from '../lib/paths';
 import { repsFromProfile, type Result } from '../lib/reps';
+import { memberVotes } from '../lib/congress-data';
 import { select } from '../lib/rest';
 import { groupVotes, lastName, type RepVoteGroup, type RepVoteRow } from '../lib/rep-votes';
 import { voteAbout } from '../lib/votes';
@@ -50,12 +51,7 @@ export default function YourArea() {
       setReps(r);
       const names = new Map((r?.federal ?? []).map((m) => [m.bioguide_id, lastName(m.name)]));
       if (!names.size) return setVotes([]);
-      const rows = await select<RepVoteRow>('member_votes', {
-        select: 'member_id,vote_id,position,chamber,date,question,title,result,bill_id,bill_title,yea_total,nay_total',
-        member_id: `in.(${[...names.keys()].join(',')})`,
-        order: 'date.desc.nullslast,vote_id.desc',
-        limit: 40,
-      });
+      const rows: RepVoteRow[] = await memberVotes([...names.keys()], 40);
       setVotes(groupVotes(rows, names));
     })().catch(() => setVotes((v) => v ?? []));
   }, []);

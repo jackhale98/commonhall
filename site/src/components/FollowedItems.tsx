@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { billLabel } from '@civic/congress-client/ids';
 import { followedIds, hasStoredSession } from '../lib/auth';
 import { matterLabel } from '../lib/cities';
+import { billsByIds } from '../lib/congress-data';
 import { formatDate } from '../lib/format';
 import { billHref, href, localMatterFallbackHref, stateBillFallbackHref } from '../lib/paths';
 import { inList, select } from '../lib/rest';
@@ -25,19 +26,7 @@ async function load(kind: Kind): Promise<Item[]> {
   if (!ids.length) return [];
   const byId = { id: inList(ids.slice(0, 200)), order: 'latest_action_date.desc.nullslast' };
   if (kind.type === 'bill') {
-    const rows = await select<{
-      id: string;
-      congress: number;
-      bill_type: string;
-      number: number;
-      title: string;
-      short_title: string | null;
-      latest_action_date: string | null;
-      latest_action_text: string | null;
-    }>('bills', {
-      select: 'id,congress,bill_type,number,title,short_title,latest_action_date,latest_action_text',
-      ...byId,
-    });
+    const rows = await billsByIds(ids.slice(0, 200));
     return rows.map((b) => ({
       id: b.id,
       label: billLabel(b.bill_type, b.number),
