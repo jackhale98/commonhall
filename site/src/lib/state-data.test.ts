@@ -74,8 +74,8 @@ describe('state data', () => {
 
     const down = await load('https://data.example', () => json({ error: 'down' }, 503));
     const failed = expect(down.data.notableStateBills()).rejects.toThrow(/Data Worker 503/);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     await failed;
-    expect(down.asked).toHaveLength(3);
+    expect(down.asked).toHaveLength(6);
   });
 });

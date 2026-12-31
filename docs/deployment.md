@@ -147,7 +147,7 @@ now**; the others can be set any time:
 | --- | --- | --- |
 | `PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | Yes for the live site. Empty = demo build |
 | `PUBLIC_SUPABASE_ANON_KEY` | the publishable (anon) key from Project Settings → API Keys | Yes for the live site |
-| `PUBLIC_STATE_DATA_URL` | your data Worker's address (`https://data.<domain>`) | For bills and roll calls: without it a fork shows none. CommonHall's own repository uses `https://data.commonhall.org` |
+| `PUBLIC_STATE_DATA_URL` | your data Worker's address (`https://data.<domain>`) | For all public data: without it a fork's pages are empty. CommonHall's own repository uses `https://data.commonhall.org` |
 | `PUBLIC_SITE_NAME` | the name in the header and page titles | No (default "CommonHall") |
 | `PUBLIC_POLIS_SITE_ID` | your Pol.is site id (`polis_…`) | No; turns on discussions (in the demo, the examples are an open preview without sign-in) |
 | `PUBLIC_OPEN_PARTICIPATION` | `false` to require sign-in for discussions | No; leave unset for open participation |
@@ -246,8 +246,8 @@ npx supabase secrets set \
   `https://data.commonhall.org`) and the `STATE_DATA_TOKEN` you set in GitHub. With
   both set, `sync-state` also writes state legislature data to Cloudflare D1,
   `sync-congress-data` sends it Congress's bills, roll calls and members, and
-  `sync-public-data` the rest of the public data. The site reads the first two there (decisions
-  [§133, §148 and §149](decisions.md)); without the secrets it all reaches Postgres only.
+  `sync-public-data` the rest of the public data. The site reads it all there (decisions
+  [§133, §148 and §149](decisions.md)); without the secrets it reaches Postgres only.
 - Optional tuning: `FEC_HOURLY_CAP`, `SYNC_FEDERAL_RUN_CAP`, `SYNC_TIME_LIMIT_MS`,
   `OPENSTATES_DAILY_BUDGET`, `OPENSTATES_MIN_INTERVAL_MS`.
 

@@ -17,6 +17,7 @@ import {
   stateLegislatorHref,
   voteHref,
 } from '../lib/paths';
+import { inList, select } from '../lib/rest';
 import { LEVELS, legislatorFilter, type Level } from '../lib/feed-filters';
 import { FEED_COLUMNS, addPage, feedDate } from '../lib/feed-page';
 import { latestOnly } from '../lib/latest';
@@ -153,26 +154,26 @@ export default function FeedView({ compact = false }: Props) {
           .filter((id): id is string => !!id && !people.has(id)),
       ),
     ];
-    const found: [string, Person][] = [];
-    const congress = want('member');
-    if (congress.length) {
-      const { data: rowsM } = await client
-        .from('members')
-        .select('bioguide_id,name,photo_url')
-        .in('bioguide_id', congress);
-      for (const p of rowsM ?? [])
-        found.push([p.bioguide_id, { name: p.name, photo_url: p.photo_url, bioguideId: p.bioguide_id }]);
-    }
-    const legislators = want('state_legislator');
-    if (legislators.length) {
-      const { data: rowsL } = await client.from('state_legislators').select('id,name,photo_url').in('id', legislators);
-      for (const p of rowsL ?? []) found.push([p.id, { name: p.name, photo_url: p.photo_url }]);
-    }
-    const officials = want('local_official');
-    if (officials.length) {
-      const { data: rowsO } = await client.from('local_officials').select('id,name,photo_url').in('id', officials);
-      for (const p of rowsO ?? []) found.push([p.id, { name: p.name, photo_url: p.photo_url }]);
-    }
+    const named = async (type: string, table: string, key: 'id' | 'bioguide_id'): Promise<[string, Person][]> => {
+      const ids = want(type);
+      if (!ids.length) return [];
+      const rows = await select<{ id: string; bioguide_id: string; name: string; photo_url: string | null }>(table, {
+        select: `${key},name,photo_url`,
+        [key]: inList(ids),
+      });
+      return rows.map((p) => [
+        p[key],
+        { name: p.name, photo_url: p.photo_url, ...(key === 'bioguide_id' && { bioguideId: p.bioguide_id }) },
+      ]);
+    };
+    // The entries read without names, so a failure here leaves the feed standing.
+    const found = (
+      await Promise.all([
+        named('member', 'members', 'bioguide_id'),
+        named('state_legislator', 'state_legislators', 'id'),
+        named('local_official', 'local_officials', 'id'),
+      ]).catch(() => [])
+    ).flat();
     if (found.length) setPeople((prev) => new Map([...prev, ...found]));
     return rows;
   }

@@ -21,7 +21,7 @@ export function memberHref(bioguideId: string): string {
   return href(`members/${bioguideId}/`);
 }
 
-/** Votes are client-rendered from Supabase; in demo mode they are prerendered. */
+/** Votes are client-rendered; in demo mode they are prerendered. */
 export function voteHref(id: string): string {
   return DEMO ? href(`votes/${id}/`) : href(`vote/?id=${encodeURIComponent(id)}`);
 }

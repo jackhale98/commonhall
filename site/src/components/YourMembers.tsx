@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { getClient, hasStoredSession, savedDistricts } from '../lib/auth';
 import { memberTag } from '../lib/format';
 import { href, memberHref } from '../lib/paths';
+import { inList, select } from '../lib/rest';
 import type { Member } from '../lib/types';
 import MemberPhoto from './MemberPhoto';
 import { isMine } from '../lib/pinned';
@@ -21,15 +22,15 @@ export default function YourMembers() {
       const { data } = await client.from('follows').select('target_id').eq('target_type', 'member');
       const ids = (data ?? []).map((f: { target_id: string }) => f.target_id);
       if (!ids.length) return;
-      const { data: members } = await client
-        .from('members')
-        .select('bioguide_id,name,party,state,district,chamber,photo_url')
-        .in('bioguide_id', ids)
-        .order('name');
+      const members = await select<Row>('members', {
+        select: 'bioguide_id,name,party,state,district,chamber,photo_url',
+        bioguide_id: inList(ids.slice(0, 200)),
+        order: 'name.asc',
+      });
       // Your own senators and representative are listed above, under Your representatives.
       const d = await savedDistricts();
       setRows(
-        ((members ?? []) as Row[]).filter(
+        members.filter(
           (m) =>
             !d || !isMine({ chamber: m.chamber, district: m.district }, { kind: 'congress', state: m.state ?? '' }, d),
         ),

@@ -2,7 +2,7 @@ import { safeUrl } from '@civic/congress-client/safe-url';
 import { useEffect, useState } from 'preact/hooks';
 import { formatDate, partyClass, stateName } from '../lib/format';
 import { stateBillFallbackHref, stateCommitteeHref, stateHref } from '../lib/paths';
-import { select } from '../lib/rest';
+import { inList, select } from '../lib/rest';
 import {
   STATE_LEGISLATOR_COLUMNS,
   chamberLabel,
@@ -31,6 +31,21 @@ interface SponsoredBill {
   latest_action_date: string | null;
   latest_action_text: string | null;
   primary: boolean;
+}
+
+/** The committees someone sits on, and as what. */
+async function seatsOf(personId: string): Promise<Seat[]> {
+  const seats = await select<{ role: string | null; committee_id: string }>('state_committee_members', {
+    person_id: `eq.${personId}`,
+    select: 'role,committee_id',
+  });
+  if (seats.length === 0) return [];
+  const committees = await select<NonNullable<Seat['committee']>>('state_committees', {
+    id: inList([...new Set(seats.map((s) => s.committee_id))]),
+    select: 'id,name,chamber,classification',
+  });
+  const byId = new Map(committees.map((c) => [c.id, c]));
+  return seats.map((s) => ({ role: s.role, committee: byId.get(s.committee_id) ?? null }));
 }
 
 /** One link per site: the repository often lists a site's page under several addresses. */
@@ -63,13 +78,7 @@ export default function StateLegislatorView() {
         select: STATE_LEGISLATOR_COLUMNS,
       });
       if (!row) return setState('missing');
-      const [committeeSeats, record] = await Promise.all([
-        select<Seat>('state_committee_members', {
-          person_id: `eq.${id}`,
-          select: 'role,committee:state_committees(id,name,chamber,classification)',
-        }),
-        stateLegislatorRecord(id),
-      ]);
+      const [committeeSeats, record] = await Promise.all([seatsOf(id), stateLegislatorRecord(id)]);
       setVotes(record.votes);
       setCapped(record.sponsored.length >= LEGISLATOR_CAP || record.primary.length >= LEGISLATOR_CAP);
       setUnity(record.unity);

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { get } from '../lib/data-worker';
 import { latestOnly } from '../lib/latest';
-import { HIDDEN_MATTER_TYPES, hiddenTypesFilter } from '../lib/local';
-import { rpc, selectWithCount, type Params } from '../lib/rest';
-import { LOCAL_MATTER_COLUMNS, type LocalMatter } from '../lib/types';
+import { HIDDEN_MATTER_TYPES } from '../lib/local';
+import type { LocalMatter } from '../lib/types';
 import LocalMatterItem from './LocalMatterItem';
 
 const PAGE = 10;
@@ -59,7 +59,6 @@ export default function LocalMatters({
   // Bumped by "Try again" to repeat the same request.
   const [attempt, setAttempt] = useState(0);
   const listRequests = useRef(latestOnly()).current;
-  const facetRequests = useRef(latestOnly()).current;
   const [size, setSize] = useState(PAGE);
   const [mounted, setMounted] = useState(false);
   // Counts given the other filters; starts from the build's overall counts.
@@ -98,36 +97,29 @@ export default function LocalMatters({
       setTotal(hits.length);
       return;
     }
-    const where: Params = {
-      type: filters.type ? `eq.${filters.type}` : hiding ? hiddenTypesFilter() : undefined,
-      status: filters.status ? `eq.${filters.status}` : undefined,
-    };
-    // Sponsor: an inner join on local_matter_sponsors, filtered to that councilor.
-    const select = filters.sponsor
-      ? `${LOCAL_MATTER_COLUMNS},local_matter_sponsors!inner(official_id)`
-      : LOCAL_MATTER_COLUMNS;
-    if (filters.sponsor) where['local_matter_sponsors.official_id'] = `eq.${filters.sponsor}`;
     setLoading(true);
     setFailed(false);
-    const request = term
-      ? rpc<LocalMatter[]>(
-          'search_local_matters',
-          { p_city: city, q: term, max_results: 200 },
-          { select, ...where },
-        ).then((rows) => ({ rows: rows.slice((page - 1) * size, page * size), count: rows.length }))
-      : selectWithCount<LocalMatter>('local_matters', {
-          select,
-          city: `eq.${city}`,
-          ...where,
-          order: 'latest_action_date.desc.nullslast,last_modified.desc',
-          limit: size,
-          offset: (page - 1) * size,
-        });
-    request
-      .then(({ rows, count }) => {
+    get<{
+      rows: LocalMatter[];
+      total: number;
+      types: MatterFacets['types'];
+      statuses: MatterFacets['statuses'];
+    }>('/v1/local-matters', {
+      city,
+      q: term,
+      type: filters.type,
+      status: filters.status,
+      sponsor: filters.sponsor,
+      exclude: hiding ? HIDDEN_MATTER_TYPES.join(',') : '',
+      limit: size,
+      offset: (page - 1) * size,
+    })
+      .then((answer) => {
         if (!isLatest()) return;
-        setMatters(rows);
-        setTotal(count);
+        if (!answer) throw new Error('no answer');
+        setMatters(answer.rows);
+        setTotal(answer.total);
+        setCounts({ types: answer.types, statuses: answer.statuses });
         setLoading(false);
       })
       .catch(() => {
@@ -139,29 +131,6 @@ export default function LocalMatters({
         setLoading(false);
       });
   }, [filters, page, attempt]);
-
-  useEffect(() => {
-    if (local) return;
-    const isLatest = facetRequests.next();
-    rpc<{ facet: string; value: string; n: number }[]>('local_matter_facets', {
-      p_city: city,
-      p_type: filters.type || null,
-      p_status: filters.status || null,
-      p_sponsor: filters.sponsor || null,
-      p_q: filters.q.trim() || null,
-      p_exclude_types: hiding ? HIDDEN_MATTER_TYPES : null,
-    })
-      .then((rows) => {
-        if (!isLatest()) return;
-        const pick = (facet: string) =>
-          rows
-            .filter((r) => r.facet === facet)
-            .map((r) => ({ value: r.value, count: r.n }))
-            .sort((a, b) => b.count - a.count);
-        setCounts({ types: pick('type'), statuses: pick('status') });
-      })
-      .catch(() => undefined);
-  }, [filters]);
 
   // Keep the chosen type and status visible even when their count drops to zero.
   const withChosen = (list: { value: string; count: number }[], chosen: string) =>

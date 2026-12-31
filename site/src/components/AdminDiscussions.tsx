@@ -144,7 +144,7 @@ export default function AdminDiscussions() {
       ...asked.map((r) => ({ type: r.target_type, id: r.target_id })),
     ];
     // Names are a help, not a need: the lists show first and fill in.
-    void namesOf(client, targets).then(setNames);
+    void namesOf(targets).then(setNames);
   };
 
   useEffect(() => {
@@ -597,10 +597,9 @@ function DiscussionForm(props: {
       );
     }
     try {
-      const client = await getClient();
       const t = read.type === 'state_bill_page' ? await findStateBill(read) : read;
       if (!t) return setLinkError('We don’t have that state bill.');
-      const looked = (await namesOf(client, [t])).get(targetKey(t)) ?? null;
+      const looked = (await namesOf([t])).get(targetKey(t)) ?? null;
       setFound(looked);
       setLink('');
       setD((now) => ({

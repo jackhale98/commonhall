@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { councilFilter } from './reps';
+import { councilors } from './reps';
 
-describe('councilFilter', () => {
+const all = [
+  { district: 7, seat: 'District 7' },
+  { district: 8, seat: 'District 8' },
+  { district: null, seat: 'At-Large' },
+];
+
+describe('councilors', () => {
   it('takes the district’s councilor and the at-large ones', () => {
-    expect(councilFilter(7)).toBe('(district.eq.7,seat.eq.At-Large)');
+    expect(councilors(all, 7)).toEqual([all[0], all[2]]);
   });
   it('takes everyone when the city is matched as a whole (Bristol)', () => {
-    expect(councilFilter(0)).toBeUndefined();
+    expect(councilors(all, 0)).toEqual(all);
   });
 });

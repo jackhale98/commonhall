@@ -1,8 +1,10 @@
 /**
- * Minimal read-only PostgREST client used at build time and by public islands.
- * Public pages avoid supabase-js to stay small; it is loaded only for auth.
+ * Minimal read-only client for the site's tables, used at build time and by public islands:
+ * public data from the data Worker, discussions from Supabase. Public pages avoid
+ * supabase-js to stay small; it is loaded only for auth.
  */
 import { SUPABASE_ANON_KEY, SUPABASE_URL, hasSupabase } from './config';
+import { get, hasDataWorker } from './data-worker';
 
 export class RestError extends Error {
   constructor(
@@ -56,42 +58,28 @@ async function fetchRows(input: string, init: RequestInit): Promise<Response> {
   }
 }
 
-/** GET rows from a table or view. Pass PostgREST filters as params, e.g. `{ id: 'eq.119-hr-1' }`. */
-export async function select<T>(table: string, params: Params = {}, init: RequestInit = {}): Promise<T[]> {
+/** Tables still read from Supabase: what people write, and lists made from it. */
+const IN_SUPABASE = new Set(['discussions', 'followed_targets', 'local_matters_prerender']);
+
+/**
+ * GET rows from a table or view. Public data comes from the data Worker, which takes the
+ * same filters (docs/decisions.md §149). Pass filters as params, e.g. `{ id: 'eq.119-hr-1' }`.
+ */
+export async function select<T>(table: string, params: Params = {}): Promise<T[]> {
+  if (!IN_SUPABASE.has(table)) {
+    if (!hasDataWorker) return [];
+    const answer = await get<{ rows: T[] }>(`/v1/t/${table}`, params);
+    if (!answer) throw new Error(`The data Worker has no table ${table}`);
+    return answer.rows;
+  }
   if (!hasSupabase) return [];
-  const response = await check(await fetchRows(url(table, params), { ...init, headers: headers() }));
+  const response = await check(await fetchRows(url(table, params), { headers: headers() }));
   return (await response.json()) as T[];
 }
 
-/** PostgREST counts exactly up to its row limit (1,000) and estimates from the planner above it. */
-export const EXACT_COUNT_LIMIT = 1000;
-
-/**
- * Like select, plus the total count (for pagination UIs). In the browser the count is
- * estimated (`count=estimated`: exact up to EXACT_COUNT_LIMIT rows, the planner's
- * estimate above), so a search never makes the database count every match; at build
- * time it is exact. Retries like select at build time.
- */
-export async function selectWithCount<T>(
-  table: string,
-  params: Params = {},
-  count: 'exact' | 'estimated' = import.meta.env.SSR ? 'exact' : 'estimated',
-): Promise<{ rows: T[]; count: number }> {
-  if (!hasSupabase) return { rows: [], count: 0 };
-  const response = await check(await fetchRows(url(table, params), { headers: headers({ prefer: `count=${count}` }) }));
-  const range = response.headers.get('content-range') ?? '';
-  const total = Number(range.split('/')[1]);
-  const rows = (await response.json()) as T[];
-  return { rows, count: Number.isFinite(total) ? total : rows.length };
-}
-
-export async function selectOne<T>(table: string, params: Params = {}): Promise<T | null> {
-  const rows = await select<T>(table, { ...params, limit: 1 });
-  return rows[0] ?? null;
-}
-
-/** Fetch every row, page by page (Supabase caps responses at 1,000 rows). */
-export async function selectAll<T>(table: string, params: Params = {}, pageSize = 1000): Promise<T[]> {
+/** Fetch every row, page by page (Supabase caps responses at 1,000 rows, the data Worker at 5,000). */
+export async function selectAll<T>(table: string, params: Params = {}): Promise<T[]> {
+  const pageSize = IN_SUPABASE.has(table) ? 1000 : 5000;
   const out: T[] = [];
   for (let offset = 0; ; offset += pageSize) {
     const page = await select<T>(table, { ...params, limit: pageSize, offset });
@@ -115,7 +103,7 @@ export async function rpc<T>(fn: string, args: Record<string, unknown>, params: 
   return (text ? JSON.parse(text) : null) as T;
 }
 
-/** Quote a value for a PostgREST `in.(…)` filter. */
+/** Quote values for an `in.(…)` filter (at most 200). */
 export function inList(values: (string | number)[]): string {
   return `in.(${values.map((v) => `"${String(v).replace(/["\\]/g, '\\$&')}"`).join(',')})`;
 }

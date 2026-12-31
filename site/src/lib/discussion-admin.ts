@@ -1,10 +1,10 @@
 /** What the maintainers' discussions page works out for itself, so nobody has to type an id. */
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { CITIES, cityOf } from './cities';
 import { billsByIds } from './congress-data';
 import { targetLabel } from './discussions';
 import { billDisplayTitle } from './format';
 import { slug } from './paths';
+import { inList, select } from './rest';
 import { stateBillsByIds, stateBillsByNumber } from './state-data';
 import type { Discussion, DiscussionTargetType } from './types';
 
@@ -106,7 +106,7 @@ export interface Named {
 type Row = Record<string, string | number | null>;
 
 /** What each item is called, for the lists. An item we can't look up keeps its plain label. */
-export async function namesOf(client: SupabaseClient, targets: Target[]): Promise<Map<string, Named>> {
+export async function namesOf(targets: Target[]): Promise<Map<string, Named>> {
   const names = new Map<string, Named>(
     targets.map((t) => [targetKey(t), { label: targetLabel(t.type, t.id) ?? t.id, title: null }]),
   );
@@ -122,11 +122,16 @@ export async function namesOf(client: SupabaseClient, targets: Target[]): Promis
     const wanted = ids(type);
     // Long addresses are refused, so a few dozen ids at a time.
     for (let i = 0; i < wanted.length; i += 50) {
-      const { data } = await client
-        .from(table)
-        .select(columns)
-        .in(key, wanted.slice(i, i + 50).map(toKey));
-      for (const row of (data ?? []) as unknown as Row[]) {
+      const rows = await select<Row>(table, {
+        select: columns,
+        [key]: inList(
+          wanted
+            .slice(i, i + 50)
+            .map(toKey)
+            .filter(Boolean),
+        ),
+      });
+      for (const row of rows) {
         const { id, ...rest } = read(row);
         const now = names.get(`${type}:${id}`);
         if (now) names.set(`${type}:${id}`, { ...now, ...rest });

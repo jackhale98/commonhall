@@ -1,7 +1,7 @@
 /**
  * Bills in Congress, roll calls and members' votes, read from the data Worker
- * (docs/decisions.md §148). Members' own details, committees' rosters and hearings are in
- * Supabase (rest.ts).
+ * (docs/decisions.md §148). Members' own details, committees' rosters and hearings are
+ * plain tables (rest.ts).
  */
 import type { BillCommittee } from './committees';
 import { get, hasDataWorker, rows } from './data-worker';
