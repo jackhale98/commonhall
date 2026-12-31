@@ -8,10 +8,10 @@ import type { D1Database, D1PreparedStatement, D1Result } from '../src/d1.ts';
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url);
 
-export function testDb(): D1Database & { raw: DatabaseSync } {
+export function testDb(migrations: URL = MIGRATIONS): D1Database & { raw: DatabaseSync } {
   const raw = new DatabaseSync(':memory:');
   raw.exec('pragma foreign_keys = on');
-  for (const file of readdirSync(MIGRATIONS).sort()) raw.exec(readFileSync(new URL(file, MIGRATIONS), 'utf8'));
+  for (const file of readdirSync(migrations).sort()) raw.exec(readFileSync(new URL(file, migrations), 'utf8'));
 
   const statement = (query: string, values: unknown[] = []): D1PreparedStatement & { exec(): D1Result<never> } => {
     const exec = () => {

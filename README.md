@@ -478,6 +478,7 @@ Checks (CI runs the same): `npm run lint`, `npm run typecheck`,
 | [Configuration reference](docs/configuration.md) | Every secret, variable and setting in one place |
 | [Discussions](docs/discussions.md) | Setting up Pol.is, creating and moderating discussions, privacy rules |
 | [Custom domain and repository rename](docs/domain-and-rename.md) | Switching to your own domain or renaming the repo without breaking sign-in, links or the backfill |
+| [Accounts and security](docs/accounts-security.md) | What an account stores, how it is protected, maintainers (the Cloudflare service, not live yet) |
 | [Design decisions](docs/decisions.md) | Why things work the way they do |
 | [Contributing](CONTRIBUTING.md) | Local setup, checks and project rules |
 

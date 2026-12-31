@@ -2711,3 +2711,25 @@ plain line: they have no path to show.
 - It is drawn with CSS borders at build time, so it works without JavaScript. Browsers
   recompute it only when the bill has moved since the build, from the actions the timeline
   already reads. Screen readers get an ordered list that names the chamber at each step.
+
+## 143. Everything moves to Cloudflare, and accounts are passkeys only
+
+Amends §127 (email link beside passkeys) and extends §133 (state data in D1). The site has
+one user, so nothing has to be carried across, and one platform removes the joins between
+two. Order: state data, the other public data, then accounts; Supabase and its email go
+last. Each switch on the live site is approved by the owner first.
+
+- **Passkeys only.** §127 kept email because Supabase needs a signed-in session to add a
+  passkey, and for recovery. A Worker of our own needs neither: signing up is making a
+  passkey, and a recovery code replaces the email. The price is that someone who loses both
+  loses the account.
+- **Accounts have their own Worker and database** and hold as little as possible: see
+  [accounts-security.md](accounts-security.md). Saved districts stay on the device, and the
+  Pol.is id is worked out from the account number with a secret instead of being stored.
+- **`@simplewebauthn/server`** checks passkeys, pinned to one version. Checking signatures
+  is not code to write ourselves.
+- **Maintainers are a flag set by SQL.** No route grants it, and using the recovery code
+  takes it away. The accounts Worker checks the flag and a recent passkey, then calls the
+  data Worker through a private service binding.
+- **Passkeys belong to `commonhall.org`**, because the pages that ask for them are there. The
+  price is that no pages may be hosted on its subdomains.

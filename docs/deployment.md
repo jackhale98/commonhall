@@ -132,7 +132,7 @@ New repository secret). Repository secrets, not environment secrets:
 | `SUPABASE_DB_PASSWORD` | the database password | chosen when creating the project; reset under Project Settings → Database | Deploy Supabase |
 | `SUPABASE_DB_URL` | the **session pooler** connection string, password filled in (URL-encode any special characters in the password) | Connect (top of the dashboard) → Session pooler | Deploy Supabase (migrations), Backfill, Load council districts, Load Supreme Court Database |
 | `CONGRESS_API_KEY` | your Congress.gov key | the email from [api.congress.gov/sign-up](https://api.congress.gov/sign-up/) | Backfill |
-| `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with **Workers Scripts: Edit**, **D1: Edit** and **Workers Routes: Edit** on your account, and **Zone: DNS: Edit** for the site's zone (for `data.<domain>`) | Cloudflare dashboard → My Profile → API Tokens → Create Token | Deploy data Worker |
+| `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** on your account, and **Workers Routes: Edit** and **DNS: Edit** for the site's zone only (for `data.<domain>`) | Cloudflare dashboard → My Profile → API Tokens → Create Token | Deploy data Worker |
 | `CLOUDFLARE_ACCOUNT_ID` | your Cloudflare account id | Cloudflare dashboard → Workers & Pages → Account details | Deploy data Worker |
 | `STATE_DATA_TOKEN` | any long random string (`openssl rand -hex 32`); the same value goes in the Supabase function secret of that name (step 5) | you make it | Deploy data Worker (sets it on the Worker), Copy state data to D1 |
 

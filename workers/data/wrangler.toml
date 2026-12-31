@@ -1,7 +1,7 @@
 # CommonHall's data Worker (docs/decisions.md §133). Deployed by
 # .github/workflows/deploy-data-worker.yml with a pinned Wrangler.
 name = "commonhall-data"
-main = "src/index.ts"
+main = "src/main.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 
@@ -24,5 +24,14 @@ namespace_id = "2001"
   limit = 120
   period = 60
 
+# Errors only: a request's address can list the state bills someone follows (?ids=), and an
+# invocation log or trace would keep it beside their IP address.
 [observability]
 enabled = true
+
+  [observability.logs]
+  enabled = true
+  invocation_logs = false
+
+  [observability.traces]
+  enabled = false
