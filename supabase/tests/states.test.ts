@@ -589,7 +589,12 @@ describe('sync-state', () => {
       data.db.prepare("select count(*) as n from state_bill_actions where bill_id like 'ocd-bill/tx-%'").get(),
     ).toEqual({ n: 0 });
 
-    // A new Texas session drops the old one in both, keeping a bill someone follows.
+    // A new Texas session drops the old one in Postgres, keeping a bill someone follows.
+    // D1 keeps every session (docs/decisions.md §146), with nothing changed in the old one.
+    const oldSession = () =>
+      data.db.prepare("select * from state_bills where state = 'TX' and session = '89' order by id").all();
+    const before = oldSession();
+    expect(before.length).toBeGreaterThan(1);
     const user = await createUser(sql);
     await sql`insert into public.follows (user_id, target_type, target_id) values (${user}, 'state_bill', 'ocd-bill/tx-1')`;
     api.sessions.tx = '90';
@@ -608,8 +613,9 @@ describe('sync-state', () => {
               .all()
               .map((r) => r.id),
           );
-    expect(await tx('d1')).toEqual(await tx('pg'));
-    expect(await tx('d1')).toEqual(['ocd-bill/tx-1', 'ocd-bill/tx-100']);
+    expect(await tx('pg')).toEqual(['ocd-bill/tx-1', 'ocd-bill/tx-100']);
+    expect(await tx('d1')).toEqual([...before.map((r) => r.id as string), 'ocd-bill/tx-100'].sort());
+    expect(oldSession()).toEqual(before);
     await sql`delete from public.follows where user_id = ${user}`;
   });
 
