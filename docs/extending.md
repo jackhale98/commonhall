@@ -92,7 +92,8 @@ States). For more:
 - Check the fields you read with `checkShape` (and `checkKept` where a mapper skips
   records), so a renamed field fails the job instead of storing empty columns.
 - Add a `private.job_schedule` row. If it fills a new table, add the table's newest
-  date to `private.data_freshness()` with a generous limit.
+  date to `private.data_freshness()` with a generous limit, and copy it to Cloudflare D1,
+  where the site reads it (decision [§149](decisions.md), "Adding a table").
 - Record fixtures from the real source and test the parser against them, including a
   page or response whose layout has changed (the guard should throw).
 - Write down the reasoning in `docs/decisions.md`.

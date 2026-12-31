@@ -33,7 +33,7 @@ the site.
 | --- | --- | --- | --- |
 | `PUBLIC_SUPABASE_URL` | for the live site | `deploy.yml` (build) | Empty: the site builds in demo mode |
 | `PUBLIC_SUPABASE_ANON_KEY` | for the live site | `deploy.yml` (build) | Publishable (anon) key; safe only because RLS is on everywhere |
-| `PUBLIC_STATE_DATA_URL` | for bills and roll calls | `deploy.yml` (build), `sync-health.yml` | The data Worker's address. Unset: `https://data.commonhall.org` in CommonHall's own repository, no bills or roll calls in a fork |
+| `PUBLIC_STATE_DATA_URL` | for all public data | `deploy.yml` (build), `sync-health.yml` | The data Worker's address. Unset: `https://data.commonhall.org` in CommonHall's own repository, no public data in a fork |
 | `PUBLIC_SITE_NAME` | no | `deploy.yml` (build) | Default "CommonHall" |
 | `PUBLIC_OPEN_PARTICIPATION` | no | `deploy.yml` (build) | Open (anyone may vote and write); `false` requires sign-in and enforces residency |
 | `PUBLIC_POLIS_SITE_ID` | no | `deploy.yml` (build) | Turns on the discussion embed |
@@ -69,8 +69,8 @@ Dashboard → Edge Functions → Secrets, or `supabase secrets set NAME=value`.
 | `SYNC_TIME_LIMIT_MS` | no | sync functions | 120000 |
 | `OPENSTATES_DAILY_BUDGET` | no | `sync-state` | 450 requests per UTC day, of which 75 are kept for address lookups (`geocode`) |
 | `OPENSTATES_MIN_INTERVAL_MS` | no | `sync-state` | 1100 |
-| `STATE_DATA_URL` | for the data Worker | `sync-state`, `sync-congress-data` | e.g. `https://data.commonhall.org`; unset: Postgres only |
-| `STATE_DATA_TOKEN` | for the data Worker | `sync-state`, `sync-congress-data` | the GitHub secret of the same name |
+| `STATE_DATA_URL` | for the data Worker | `sync-state`, `sync-congress-data`, `sync-public-data` | e.g. `https://data.commonhall.org`; unset: Postgres only |
+| `STATE_DATA_TOKEN` | for the data Worker | `sync-state`, `sync-congress-data`, `sync-public-data` | the GitHub secret of the same name |
 
 Provided by Supabase automatically: `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
 `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL`.
@@ -100,7 +100,7 @@ In `site/.env` (copy `.env.example`) or the shell.
 | Name | Used by | Notes |
 | --- | --- | --- |
 | `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY` | site | From `npx supabase status` |
-| `PUBLIC_STATE_DATA_URL` | site | The data Worker with bills and roll calls; `https://data.commonhall.org` works for development |
+| `PUBLIC_STATE_DATA_URL` | site | The data Worker with the public data; `https://data.commonhall.org` works for development |
 | `PUBLIC_DEMO` | site | `true` with no Supabase: build from `demo.json` |
 | `PUBLIC_POLIS_SITE_ID` | site | Optional |
 | `SITE_URL`, `BASE_PATH` | site build | Default `http://localhost:4321` and `/` |

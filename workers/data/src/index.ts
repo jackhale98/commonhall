@@ -1,12 +1,12 @@
 /**
- * CommonHall's data Worker (docs/decisions.md §133, §148): bills, histories and roll calls
- * of the state legislatures and of Congress in Cloudflare D1, moved out of Supabase to keep
- * the Postgres database under its 500 MB.
+ * CommonHall's data Worker (docs/decisions.md §133, §148, §149): the site's public data in
+ * Cloudflare D1. Bills, histories and roll calls have reads of their own; the smaller tables
+ * share one (public-read.ts).
  *
  * - GET /v1/...: public, read-only JSON for the site and its build, cached at the edge
  *   (on a custom domain; workers.dev has no cache) and rate-limited per client IP
  *   (CLAUDE.md rule 7).
- * - POST /v1/ingest/...: writes from the state and Congress syncs, only with the INGEST_TOKEN secret
+ * - POST /v1/ingest/...: writes from Supabase's syncs, only with the INGEST_TOKEN secret
  *   as a bearer token. The token lives in this Worker's secrets and the sync's, never
  *   in the site (rule 2).
  */
@@ -14,6 +14,8 @@ import type { D1Database } from './d1.ts';
 import { ingestCongress, type CongressBatch } from './congress-ingest.ts';
 import { CONGRESS_PARAMS, congressCoverage, readCongress } from './congress-read.ts';
 import { IngestError, ingestBills, type BillBatchItem } from './ingest.ts';
+import { ingestPublic, publicCounts, type PublicBatch } from './public-ingest.ts';
+import { MATTER_PARAMS, QueryError, localMatters, readTable, tableParams } from './public-read.ts';
 import {
   MAX_IDS,
   MAX_PAGE,
@@ -73,11 +75,15 @@ function json(body: unknown, status = 200, maxAge = 0): Response {
 /** The parameters each read uses. */
 const PARAMS: Record<string, string[]> = {
   ...CONGRESS_PARAMS,
+  '/v1/local-matters': MATTER_PARAMS,
   '/v1/state-bills': ['ids', 'state', 'session', 'identifiers', 'q', 'limit', 'offset'],
   '/v1/state-bill': ['id'],
   '/v1/state-vote': ['id'],
   '/v1/state-legislator': ['id'],
 };
+
+/** "/v1/t/nominations" → "nominations". */
+const tablePath = (url: URL): string | null => /^\/v1\/t\/(\w+)$/.exec(url.pathname)?.[1] ?? null;
 
 /**
  * The address a response is cached under: known parameters only, in a fixed order, so
@@ -85,6 +91,14 @@ const PARAMS: Record<string, string[]> = {
  */
 export function cacheKey(url: URL): string {
   const key = new URL(url.pathname, url.origin);
+  const table = tablePath(url);
+  if (table !== null) {
+    // An unknown filter is refused, never ignored, so it must not share the plain read's address.
+    const known = tableParams(table);
+    if ([...url.searchParams.keys()].some((name) => !known.includes(name))) key.searchParams.set('unknown', '1');
+    for (const name of known) for (const v of url.searchParams.getAll(name)) key.searchParams.append(name, v);
+    return key.toString();
+  }
   for (const name of PARAMS[url.pathname] ?? []) {
     const value = url.searchParams.get(name);
     if (value !== null) key.searchParams.set(name, value);
@@ -166,7 +180,14 @@ export async function read(env: Env, url: URL): Promise<Response | null> {
       return json(await coverage(db), 200, BUILD_MAX_AGE);
     case '/health':
       return json({ ok: true });
+    case '/v1/local-matters':
+      return json(await localMatters(db, url), 200, MAX_AGE);
     default: {
+      const table = tablePath(url);
+      if (table !== null) {
+        const answer = await readTable(db, table, url);
+        return answer ? json(answer, 200, MAX_AGE) : null;
+      }
       const answer = await readCongress(db, url);
       if (!answer) return null;
       const age = answer.for === 'build' ? BUILD_MAX_AGE : MAX_AGE;
@@ -194,6 +215,10 @@ async function ingest(env: Env, url: URL, request: Request): Promise<Response> {
         return json(await ingestCongress(env.DB, body as CongressBatch));
       case '/v1/ingest/congress-coverage':
         return json({ rows: await congressCoverage(env.DB) });
+      case '/v1/ingest/public':
+        return json(await ingestPublic(env.DB, body as PublicBatch));
+      case '/v1/ingest/public-counts':
+        return json({ counts: await publicCounts(env.DB) });
       case '/v1/ingest/coverage':
         // The sync's own read of what is stored, uncached (data_coverage in Supabase).
         return json(await coverage(env.DB));
@@ -246,6 +271,7 @@ export default {
       }
       return response;
     } catch (error) {
+      if (error instanceof QueryError) return bad(error.message);
       console.error('data worker error', url.pathname, error instanceof Error ? error.message : error);
       return json({ error: 'internal error' }, 500);
     }
