@@ -2744,6 +2744,11 @@ last. Each switch on the live site is approved by the owner first.
 - **A prerendered discussion asks for its live status before loading Pol.is.** Closing one
   used to take effect only at the next nightly build. If the check fails, the page uses the
   status it was built with.
+- **The home page, lists and item pages ask too.** The home page used to advertise a closed
+  discussion as open until the next build. The built version still shows first, and stays if
+  the database can't be reached. An open discussion past its last day counts as closed.
+- **Discussions sit right under the home page's opening section**, not after the bills,
+  where a phone needed almost three screens of scrolling. With none open it is one short row.
 - **The admin page starts from what exists** (open, drafts, closed), with the form on
   demand. What a discussion is about is a pasted link instead of a type and an id, a new
   one is always a draft, and opening one asks first because it notifies followers.

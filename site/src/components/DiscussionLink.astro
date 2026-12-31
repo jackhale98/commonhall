@@ -1,5 +1,4 @@
 ---
-import { discussionHref } from '../lib/paths';
 import type { Discussion, DiscussionTargetType } from '../lib/types';
 import DiscussionRequest from './DiscussionRequest';
 
@@ -9,14 +8,12 @@ interface Props {
   targetId: string;
 }
 
-const { discussion, targetType, targetId } = Astro.props;
+const { discussion: d, targetType, targetId } = Astro.props;
 ---
 
-{discussion ? (
-  <p class="notice discussion-callout">
-    <strong>{discussion.status === 'open' ? 'Discussion open:' : 'Discussion (closed):'}</strong>{' '}
-    <a href={discussionHref(discussion.id)}>{discussion.title}</a>
-  </p>
-) : (
-  <DiscussionRequest client:visible targetType={targetType} targetId={targetId} />
-)}
+<DiscussionRequest
+  client:visible
+  targetType={targetType}
+  targetId={targetId}
+  built={d && { id: d.id, title: d.title, status: d.status }}
+/>

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { closesAt, easternDay, isAcceptingInput, meetsResidency, opensAt } from './discussions';
+import { closesAt, easternDay, hasEnded, isAcceptingInput, meetsResidency, opensAt } from './discussions';
 import { formatDate } from './format';
 
 const boston = { jurisdiction: 'ma-boston', district: 7, residency_required: true };
 
 describe('discussion rules', () => {
+  it('counts a discussion as over once closed or past its last day', () => {
+    const now = new Date('2026-12-31T12:00:00Z');
+    expect(hasEnded({ status: 'open', closes_at: null }, now)).toBe(false);
+    expect(hasEnded({ status: 'open', closes_at: '2027-01-01T04:59:59Z' }, now)).toBe(false);
+    expect(hasEnded({ status: 'open', closes_at: '2026-12-30T04:59:59Z' }, now)).toBe(true);
+    expect(hasEnded({ status: 'closed', closes_at: null }, now)).toBe(true);
+  });
   it('requires a saved address in the jurisdiction and district when residency is required', () => {
     expect(meetsResidency(boston, null)).toBe(false);
     expect(meetsResidency(boston, { state: 'MA', city: null, councilDistrict: null })).toBe(false);

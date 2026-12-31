@@ -219,7 +219,7 @@ export default function AdminDiscussions() {
       `Deleted “${d.title}”. ${
         d.status === 'draft'
           ? 'Nobody else had seen it.'
-          : 'Its page says so now. The home page and search drop it at the next nightly rebuild.'
+          : 'Its page says so now. The site search drops it at the next nightly rebuild.'
       }`,
     ).then((ok) => {
       if (ok && editing === d.id) close();

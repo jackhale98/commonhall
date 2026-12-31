@@ -1320,8 +1320,13 @@ export const loadDiscussions = memo(async () =>
 /** target "type:id" → discussion, for linking bills and matters to their discussion. */
 export const loadDiscussionsByTarget = memo(async () => {
   const map = new Map<string, Discussion>();
-  for (const d of await loadDiscussions())
-    if (d.target_type && d.target_id) map.set(`${d.target_type}:${d.target_id}`, d);
+  for (const d of await loadDiscussions()) {
+    if (!d.target_type || !d.target_id) continue;
+    // Newest first, but an open one goes before a newer closed one.
+    const key = `${d.target_type}:${d.target_id}`;
+    const seen = map.get(key);
+    if (!seen || (seen.status !== 'open' && d.status === 'open')) map.set(key, d);
+  }
   return map;
 });
 

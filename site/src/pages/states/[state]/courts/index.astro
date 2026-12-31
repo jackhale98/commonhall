@@ -58,7 +58,7 @@ const rows = cases.map((c) => ({
   href: stateCourtCaseHref(id(c.cluster_id)),
   // What it's about (the reporter's subjects), then any dissents.
   note: [c.keywords && subjects(c.keywords), split(c)].filter(Boolean).join(' · ') || undefined,
-  tags: discussions.get(`state_court_case:${id(c.cluster_id)}`) ? ['Discussion open'] : undefined,
+  tags: discussions.get(`state_court_case:${id(c.cluster_id)}`) ? ['Has a discussion'] : undefined,
   group: c.date_filed.slice(0, 4),
   flag: c.dissents > 0,
 }));

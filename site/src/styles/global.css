@@ -2248,6 +2248,49 @@ nav[aria-label='Breadcrumb'] {
   flex-direction: column;
 }
 
+/* The home page's discussions. Joined to the green room above it, so it is on the first or second screen. */
+.discuss-band {
+  display: grid;
+  gap: var(--space-4) var(--space-7);
+  align-items: start;
+  margin: calc(-1 * var(--space-7)) calc(50% - 50vw) var(--space-7);
+  padding: var(--space-6) max(var(--space-4), calc(50vw - var(--page) / 2 + var(--space-4)));
+  background: var(--bg-subtle);
+}
+.discuss-band h2 {
+  margin: 0 0 var(--space-2);
+}
+.discuss-band .discuss-intro p {
+  max-width: 38rem;
+  color: var(--text-muted);
+}
+.discuss-list .bill-item > .small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (min-width: 60rem) {
+  .discuss-band:not(.is-quiet) {
+    grid-template-columns: 1fr 1.9fr;
+  }
+  /* Nothing open: one short row. */
+  .discuss-band.is-quiet .discuss-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 var(--space-6);
+    align-items: center;
+  }
+  .discuss-band.is-quiet .discuss-intro p {
+    grid-column: 1;
+    margin: 0;
+  }
+  .discuss-band.is-quiet .discuss-intro .button {
+    grid-area: 1 / 2 / span 2 / 3;
+  }
+}
+
 .polis-panel .discussion-embed {
   margin: 0;
 }

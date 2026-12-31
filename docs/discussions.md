@@ -81,9 +81,11 @@ view expressed. Check open discussions at least daily.
   its results stay. The button says how many people follow it before you confirm.
 - Pol.is keeps the votes and statements. Delete the conversation in Pol.is too: a new
   discussion with the same page address would pick the old one up again.
-- A deleted discussion's page says it was removed straight away. The home page, the
-  site search and the prerendered page itself drop it at the next nightly rebuild (or
-  run the **Nightly rebuild** workflow).
+- The home page, the lists, the item's page and the discussion's own page all ask for
+  the current status when they load, so opening, closing and deleting show at once. The
+  site search still finds a deleted one until the next nightly rebuild (or run the
+  **Nightly rebuild** workflow).
+- A discussion past its last day is listed as closed, without anyone pressing Close.
 
 ## Requests
 

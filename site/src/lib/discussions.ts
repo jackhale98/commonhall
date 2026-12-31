@@ -33,6 +33,11 @@ export function isAcceptingInput(d: Pick<Discussion, 'status' | 'opens_at' | 'cl
   return true;
 }
 
+/** Closed by a maintainer, or past its last day. */
+export function hasEnded(d: Pick<Discussion, 'status' | 'closes_at'>, now = new Date()): boolean {
+  return d.status === 'closed' || Boolean(d.closes_at && new Date(d.closes_at) <= now);
+}
+
 /**
  * Residency (honor system): the address the user saved under Find my reps must be
  * in the discussion's jurisdiction, and in its council district if it has one.
