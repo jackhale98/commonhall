@@ -1,34 +1,24 @@
 import { useEffect, useState } from 'preact/hooks';
 import { stateLegislatorHref } from '../lib/paths';
-import { select } from '../lib/rest';
-
-interface Sponsor {
-  seq: number;
-  person_id: string | null;
-  name: string;
-  is_primary: boolean;
-}
+import { stateBillRecord, type StateBillSponsor } from '../lib/state-data';
 
 const FIRST = 8;
 
 /** A state bill's sponsors, lead sponsor first, each linked to their page. Read live, so it fills in as bills resync. */
 export default function StateBillSponsors({ billId }: { billId: string }) {
-  const [rows, setRows] = useState<Sponsor[]>([]);
+  const [rows, setRows] = useState<StateBillSponsor[]>([]);
   const [all, setAll] = useState(false);
 
   useEffect(() => {
-    select<Sponsor>('state_bill_sponsors', {
-      bill_id: `eq.${billId}`,
-      select: 'seq,person_id,name,is_primary',
-      order: 'seq',
-    })
-      .then(setRows)
+    stateBillRecord(billId)
+      .then((record) => setRows(record?.sponsors ?? []))
       .catch(() => undefined);
   }, [billId]);
 
   const cosponsors = rows.filter((r) => !r.is_primary);
   if (cosponsors.length === 0) return null;
-  const name = (r: Sponsor) => (r.person_id ? <a href={stateLegislatorHref(r.person_id)}>{r.name}</a> : r.name);
+  const name = (r: StateBillSponsor) =>
+    r.person_id ? <a href={stateLegislatorHref(r.person_id)}>{r.name}</a> : r.name;
   const shown = all ? cosponsors : cosponsors.slice(0, FIRST);
   return (
     <p class="meta bill-cosponsors">

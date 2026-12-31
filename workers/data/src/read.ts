@@ -3,9 +3,10 @@
  * replaces returned (same columns, order and limits), so components only change where
  * they fetch from.
  */
+import { billNumber } from '../../../site/src/lib/bill-number.ts';
 import type { D1Database } from './d1.ts';
 
-/** The columns of STATE_BILL_COLUMNS (site/src/lib/types.ts). */
+/** The fields of StateBill (site/src/lib/types.ts). */
 export const LIST_COLUMNS =
   'id, state, session, identifier, title, chamber, latest_action_date, latest_action_text, primary_sponsor_id, primary_sponsor_name, openstates_url';
 
@@ -25,29 +26,44 @@ function likePattern(term: string): string {
 
 export interface ListOptions {
   state: string;
+  /** Open States' session identifier ("194th"): bill numbers repeat from one to the next. */
+  session: string;
   q?: string;
   limit: number;
   offset: number;
 }
 
 /**
- * A state's bills, most recently active first. Browsing leaves out filler (reports and
- * communications filed like bills); a search covers everything. Terms of three or more
- * characters use the trigram index; shorter ones scan the state's bills.
+ * The bills of one state session, most recently active first. Browsing leaves out filler
+ * (reports and communications filed like bills); a search covers everything. Terms of
+ * three or more characters use the trigram index; shorter ones scan the session's bills.
+ * A bill number ("H123") names one bill, so it matches that number exactly, not H 1230.
  */
 export async function listBills(db: D1Database, o: ListOptions): Promise<{ rows: unknown[]; total: number }> {
-  const term = (o.q ?? '').trim();
-  let where: string;
-  let binds: unknown[];
+  const term = (o.q ?? '').replace(/\s+/g, ' ').trim();
+  const number = billNumber(term);
+  let where = 'state = ? and session = ?';
+  const binds: unknown[] = [o.state, o.session];
   if (!term) {
-    where = 'state = ? and filler = 0';
-    binds = [o.state];
-  } else if ([...term].length >= 3) {
-    where = 'state = ? and rowid in (select rowid from state_bills_fts where state_bills_fts match ?)';
-    binds = [o.state, ftsPhrase(term)];
+    where += ' and filler = 0';
   } else {
-    where = "state = ? and (title like ? escape '\\' or identifier like ? escape '\\')";
-    binds = [o.state, likePattern(term), likePattern(term)];
+    const match: string[] = [];
+    if ([...term].length >= 3) {
+      match.push('rowid in (select rowid from state_bills_fts where state_bills_fts match ?)');
+      binds.push(number ? `title : ${ftsPhrase(term)}` : ftsPhrase(term));
+    } else {
+      match.push("title like ? escape '\\'");
+      binds.push(likePattern(term));
+      if (!number) {
+        match.push("identifier like ? escape '\\'");
+        binds.push(likePattern(term));
+      }
+    }
+    if (number) {
+      match.push('identifier = ?');
+      binds.push(number);
+    }
+    where += ` and (${match.join(' or ')})`;
   }
   const [page, count] = await db.batch([
     db
@@ -79,7 +95,10 @@ export async function billsByIds(db: D1Database, ids: string[], state?: string):
   );
 }
 
-/** Bills in a state by identifier ("H 1234" and its spelling variants); at most 20. */
+/**
+ * Bills in a state by identifier ("H 1234" and its spelling variants), from every session
+ * held, most recent first; at most 20. The caller picks the session it wants.
+ */
 export async function billsByIdentifier(db: D1Database, state: string, identifiers: string[]): Promise<unknown[]> {
   const list = [...new Set(identifiers)].slice(0, 10);
   if (list.length === 0) return [];
@@ -198,7 +217,7 @@ export async function legislator(db: D1Database, personId: string): Promise<unkn
   };
 }
 
-/** Massachusetts and Connecticut bills worth a prebuilt page (see ingest.ts isNotable). */
+/** Massachusetts and Connecticut bills worth a prebuilt page, every session (see ingest.ts isNotable). */
 export async function notableBills(db: D1Database): Promise<unknown[]> {
   const { results } = await db
     .prepare(`select ${LIST_COLUMNS} from state_bills where notable = 1 order by state, id`)
@@ -206,12 +225,15 @@ export async function notableBills(db: D1Database): Promise<unknown[]> {
   return results;
 }
 
-/** How many bills are stored per state and session, and the newest update among them. */
-export async function coverage(db: D1Database): Promise<unknown[]> {
-  const { results } = await db
+/**
+ * How many bills are stored per state and session, the newest update among them, and the
+ * database's size in bytes (the health check watches it: docs/decisions.md §146).
+ */
+export async function coverage(db: D1Database): Promise<{ rows: unknown[]; bytes: number | null }> {
+  const { results, meta } = await db
     .prepare(
       'select state, session, count(*) as loaded, max(updated_at) as newest_update from state_bills group by state, session order by state, session',
     )
     .all();
-  return results;
+  return { rows: results, bytes: meta?.size_after ?? null };
 }

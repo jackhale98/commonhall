@@ -5,7 +5,7 @@
  */
 export interface D1Result<T> {
   results: T[];
-  meta?: { changes?: number };
+  meta?: { changes?: number; /** The database's size in bytes after the query. */ size_after?: number };
 }
 
 export interface D1PreparedStatement {

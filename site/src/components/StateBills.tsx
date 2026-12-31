@@ -1,29 +1,36 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { STATE_BILL_COLUMNS, type StateBill } from '../lib/types';
+import type { StateBill } from '../lib/types';
 import { stateBillHref } from '../lib/paths';
 import { formatDate, tidyTitle } from '../lib/format';
 import { latestOnly } from '../lib/latest';
-import { selectWithCount } from '../lib/rest';
-import { stateBillSearch } from '../lib/state-bill-search';
-import { STATE_BILL_FILLER_PG } from '../lib/state-filler';
+import { listStateBills } from '../lib/state-data';
+import type { SessionChoice } from '../lib/state-sessions';
 
 const PAGE = 10;
 /** Phones get half a page, so the sections below stay close. */
 const pageSize = () => (typeof window !== 'undefined' && window.matchMedia('(max-width: 40rem)').matches ? 5 : PAGE);
 
-/** Recent state bills (prerendered), with live search and paging. Following is on each bill's page. */
+/**
+ * One session's bills, most recently active first (prerendered), with live search, paging
+ * and, when a state has more than one session on file, a choice of session. Following is
+ * on each bill's page.
+ */
 export default function StateBills({
   state,
   initial,
   total: initialTotal,
+  sessions,
 }: {
   state: string;
   initial: StateBill[];
-  /** How many bills the state has (so the pager shows at once). */
+  /** How many bills the session has (so the pager shows at once). */
   total?: number;
+  /** Sessions with bills on file, newest first; `initial` is from the first. */
+  sessions: SessionChoice[];
 }) {
   const [bills, setBills] = useState(initial);
   const [size, setSize] = useState(PAGE);
+  const [session, setSession] = useState(sessions[0]?.id ?? '');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState<number | null>(initialTotal ?? null);
@@ -45,20 +52,13 @@ export default function StateBills({
       first.current = false;
       return;
     }
+    if (!session) return;
     const isLatest = requests.next();
     setLoading(true);
     setFailed(false);
-    const match = stateBillSearch(q);
-    selectWithCount<StateBill>('state_bills', {
-      select: STATE_BILL_COLUMNS,
-      state: `eq.${state}`,
-      // Browsing leaves out agency reports filed like bills; a search finds everything.
-      ...(match ? { or: match } : { title: `not.imatch.${STATE_BILL_FILLER_PG}` }),
-      order: 'latest_action_date.desc.nullslast,id.asc',
-      limit: size,
-      offset: (page - 1) * size,
-    })
-      .then(({ rows, count }) => {
+    // Browsing leaves out agency reports filed like bills; a search finds everything.
+    listStateBills({ state, session, q, limit: size, offset: (page - 1) * size })
+      .then(({ rows, total: count }) => {
         if (!isLatest()) return;
         setBills(rows);
         setTotal(count);
@@ -71,7 +71,7 @@ export default function StateBills({
         setFailed(true);
         setLoading(false);
       });
-  }, [q, page, state, size, attempt]);
+  }, [q, page, state, session, size, attempt]);
 
   return (
     <div>
@@ -97,6 +97,25 @@ export default function StateBills({
             Search
           </button>
         </div>
+        {sessions.length > 1 && (
+          <div class="explorer-filters one-filter">
+            <label for={`sb-session-${state}`} class="visually-hidden">
+              Session
+            </label>
+            <select
+              id={`sb-session-${state}`}
+              value={session}
+              onChange={(e) => {
+                setPage(1);
+                setSession(e.currentTarget.value);
+              }}
+            >
+              {sessions.map((s) => (
+                <option value={s.id}>{s.label}</option>
+              ))}
+            </select>
+          </div>
+        )}
       </form>
       {failed ? (
         <p class="notice error" role="alert">
@@ -107,7 +126,11 @@ export default function StateBills({
         </p>
       ) : bills.length === 0 ? (
         <p class="muted" role="status">
-          {loading ? 'Loading…' : q.trim() ? `No state bills match “${q.trim()}”.` : 'No state bills loaded yet.'}
+          {loading
+            ? 'Loading…'
+            : q.trim()
+              ? `No bills in this session match “${q.trim()}”.`
+              : 'No state bills loaded yet.'}
         </p>
       ) : (
         <div class="panel">

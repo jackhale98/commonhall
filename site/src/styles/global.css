@@ -2219,6 +2219,9 @@ nav[aria-label='Breadcrumb'] {
   .explorer-filters .clear-filters {
     justify-self: start;
   }
+  .explorer-filters.one-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
   /* Less-used filters wait behind "More filters" unless one is set. */
   .explorer-filters:not(.show-all) .filter-secondary:not(.is-set, [aria-pressed='true']) {
     display: none;

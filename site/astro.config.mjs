@@ -11,15 +11,19 @@ const base = process.env.BASE_PATH || '/';
 // Content Security Policy, as a <meta> tag (GitHub Pages can't send headers). Astro
 // hashes every inline script and style it renders, so only our own scripts run:
 // no third-party script hosts, no injected inline code. The browser talks to this
-// site and Supabase; Pol.is is an iframe; photos come from many government sites.
-const supabase = (() => {
+// site, Supabase and the data Worker (state bills); Pol.is is an iframe; photos come from
+// many government sites.
+const originOf = (/** @type {string | undefined} */ url) => {
   try {
-    return new URL(process.env.PUBLIC_SUPABASE_URL ?? '').origin;
+    return new URL(url ?? '').origin;
   } catch {
     return null;
   }
-})();
-const connect = ["'self'", supabase, supabase?.replace(/^http/, 'ws')].filter(Boolean).join(' ');
+};
+const supabase = originOf(process.env.PUBLIC_SUPABASE_URL);
+const connect = ["'self'", supabase, supabase?.replace(/^http/, 'ws'), originOf(process.env.PUBLIC_STATE_DATA_URL)]
+  .filter(Boolean)
+  .join(' ');
 /** @type {NonNullable<import('astro').AstroUserConfig['security']>['csp']} */
 const csp = {
   directives: /** @type {any} */ ([

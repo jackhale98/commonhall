@@ -4,6 +4,7 @@ import { CITIES, cityOf } from './cities';
 import { targetLabel } from './discussions';
 import { billDisplayTitle } from './format';
 import { slug } from './paths';
+import { stateBillsByIds, stateBillsByNumber } from './state-data';
 import type { Discussion, DiscussionTargetType } from './types';
 
 export interface Target {
@@ -136,12 +137,14 @@ export async function namesOf(client: SupabaseClient, targets: Target[]): Promis
       id: String(r.id),
       title: billDisplayTitle(r as { title: string; short_title: string | null }),
     })),
-    look('state_bill', 'state_bills', 'id,state,identifier,title', 'id', (r) => ({
-      id: String(r.id),
-      label: `${r.state} ${r.identifier}`,
-      title: String(r.title),
-      state: String(r.state).toLowerCase(),
-    })),
+    stateBillsByIds(ids('state_bill')).then((bills) => {
+      for (const b of bills)
+        names.set(`state_bill:${b.id}`, {
+          label: `${b.state} ${b.identifier}`,
+          title: b.title,
+          state: b.state.toLowerCase(),
+        });
+    }),
     look('local_matter', 'local_matters', 'id,title', 'id', (r) => ({ id: String(r.id), title: String(r.title) })),
     look('executive_order', 'executive_orders', 'document_number,eo_number,title', 'document_number', (r) => ({
       id: String(r.document_number),
@@ -170,15 +173,9 @@ export async function namesOf(client: SupabaseClient, targets: Target[]): Promis
 }
 
 /** A state bill's id, from the parts of its page's address. */
-export async function findStateBill(client: SupabaseClient, page: StateBillPage): Promise<Target | null> {
+export async function findStateBill(page: StateBillPage): Promise<Target | null> {
   const parts = page.bill.toUpperCase().split('-');
-  const { data } = await client
-    .from('state_bills')
-    .select('id,session,identifier')
-    .eq('state', page.state)
-    .in('identifier', [parts.join(' '), parts.join('')])
-    .limit(20);
-  const row = ((data ?? []) as { id: string; session: string; identifier: string }[]).find(
+  const row = (await stateBillsByNumber(page.state, [parts.join(' '), parts.join('')])).find(
     (b) => slug(b.identifier) === page.bill && slug(b.session) === page.session,
   );
   return row ? { type: 'state_bill', id: row.id } : null;

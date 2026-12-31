@@ -40,7 +40,7 @@ Everything but one piece runs on free tiers:
   state legislature data in D1 ([decisions §133](decisions.md)). CommonHall uses the
   $5-a-month Workers Paid plan. The free plan's daily D1 limits (100,000 rows written,
   5 million read) are enough for a small fork but not for the first national load;
-  without a Worker, state bills stay in Supabase and its 500 MB fills sooner;
+  the site reads state bills only from the Worker, so without one it shows none;
 - a free [Congress.gov API key](https://api.congress.gov/sign-up/) and a free
   [Open States API key](https://open.pluralpolicy.com/accounts/profile/);
 - recommended: a free SMTP provider (for example Resend or Brevo) for sign-in emails;
@@ -146,6 +146,7 @@ now**; the others can be set any time:
 | --- | --- | --- |
 | `PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | Yes for the live site. Empty = demo build |
 | `PUBLIC_SUPABASE_ANON_KEY` | the publishable (anon) key from Project Settings → API Keys | Yes for the live site |
+| `PUBLIC_STATE_DATA_URL` | your data Worker's address (`https://data.<domain>`) | For state bills: without it a fork shows none. CommonHall's own repository uses `https://data.commonhall.org` |
 | `PUBLIC_SITE_NAME` | the name in the header and page titles | No (default "CommonHall") |
 | `PUBLIC_POLIS_SITE_ID` | your Pol.is site id (`polis_…`) | No; turns on discussions (in the demo, the examples are an open preview without sign-in) |
 | `PUBLIC_OPEN_PARTICIPATION` | `false` to require sign-in for discussions | No; leave unset for open participation |
@@ -242,8 +243,8 @@ npx supabase secrets set \
   two hourly limits apart.
 - `STATE_DATA_URL` and `STATE_DATA_TOKEN`: the data Worker's address (e.g.
   `https://data.commonhall.org`) and the `STATE_DATA_TOKEN` you set in GitHub. With
-  both set, `sync-state` also writes state legislature data to Cloudflare D1
-  ([decisions §133](decisions.md)); without them it writes to Postgres only.
+  both set, `sync-state` also writes state legislature data to Cloudflare D1, which the site
+  reads ([decisions §133](decisions.md)); without them it writes to Postgres only.
 - Optional tuning: `FEC_HOURLY_CAP`, `SYNC_FEDERAL_RUN_CAP`, `SYNC_TIME_LIMIT_MS`,
   `OPENSTATES_DAILY_BUDGET`, `OPENSTATES_MIN_INTERVAL_MS`.
 

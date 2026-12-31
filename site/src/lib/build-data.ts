@@ -32,7 +32,9 @@ import { FINANCE_COLUMNS, type MemberFinance } from './finance';
 import type { UnityRow } from './insights';
 import { STATE_COMMITTEE_COLUMNS, type StateCommittee, type StateExecutive, type StateSession } from './state-people';
 import { DEMO } from './config';
-import { STATE_BILL_FILLER, STATE_BILL_FILLER_PG } from './state-filler';
+import { STATE_BILL_FILLER } from './state-filler';
+import { hasStateData, listStateBills, notableStateBills, stateBillsByIds, stateSessionCounts } from './state-data';
+import { sessionChoices, type SessionChoice } from './state-sessions';
 import { TOWN_BUDGET_COLUMNS, type StateBudgetLine, type StateBudgetTotal, type TownBudget } from './state-budget';
 import { AREA_COLUMNS, type AgencyBudget, type AreaSpending, type MtsLineRow } from './federal-budget';
 import { classify, trackedYears, type FundingBill } from './appropriations';
@@ -71,15 +73,7 @@ import {
 import { voteAbout } from './votes';
 import { shownCongress } from './congress';
 import { committeeSlug } from '@civic/congress-client/boston-committees';
-import {
-  RestError,
-  inList,
-  rpc,
-  select as restSelect,
-  selectAll as restSelectAll,
-  selectWithCount,
-  type Params,
-} from './rest';
+import { RestError, inList, rpc, select as restSelect, selectAll as restSelectAll, type Params } from './rest';
 import type { CoverageRow } from './freshness';
 import type { StatusRow } from './status';
 import {
@@ -96,7 +90,6 @@ import {
   type LocalMatterAction,
   type LocalOfficial,
   type Member,
-  STATE_BILL_COLUMNS,
   type StateBill,
 } from './types';
 
@@ -444,7 +437,7 @@ export interface StateLegislator {
   openstates_url: string | null;
 }
 
-export { STATE_BILL_COLUMNS, type StateBill } from './types';
+export type { StateBill } from './types';
 
 export const loadStateLegislators = memo(async () => {
   const rows = await selectAll<StateLegislator>('state_legislators', {
@@ -735,27 +728,54 @@ export const loadStateCommitteeChairs = memo(async () => {
   return groupBy(rows, (r) => r.committee_id);
 });
 
-/**
- * The 10 most recently active bills for a state (leaving out filler and bills with no
- * recorded action yet), and how many bills it has besides filler (one request per state page).
- */
-export async function loadRecentStateBills(state: string): Promise<{ bills: StateBill[]; total: number }> {
-  const params = {
-    select: STATE_BILL_COLUMNS,
-    state: `eq.${state}`,
-    order: 'latest_action_date.desc.nullslast,id.asc',
-    // Agencies file dozens of reports on some days (Massachusetts): skip them in the query.
-    title: `not.imatch.${STATE_BILL_FILLER_PG}`,
-    limit: 40,
-  };
-  const latest = (rows: StateBill[]) =>
-    rows.filter((b) => b.latest_action_text && !STATE_BILL_FILLER.test(b.title)).slice(0, 10);
+/** Each state's sessions with bills on file, newest first (state-sessions.ts). */
+export const loadStateBillSessions = memo(async (): Promise<Map<string, SessionChoice[]>> => {
   if (DEMO) {
-    const bills = await select<StateBill>('state_bills', params);
-    return { bills: latest(bills), total: bills.length };
+    const counts = new Map<string, { state: string; session: string; loaded: number }>();
+    for (const { state, session } of await select<StateBill>('state_bills')) {
+      const key = `${state} ${session}`;
+      counts.set(key, { state, session, loaded: (counts.get(key)?.loaded ?? 0) + 1 });
+    }
+    return sessionChoices([...counts.values()], new Map());
   }
-  const { rows, count } = await selectWithCount<StateBill>('state_bills', params);
-  return { bills: latest(rows), total: count };
+  if (!hasStateData) return new Map();
+  const counts = await stateSessionCounts();
+  // An empty answer means the Worker lost its data: keep the site that is up.
+  if (counts.length === 0) throw new Error('The data Worker holds no state bills');
+  return sessionChoices(counts, await loadStateSessions());
+});
+
+const recentStateBills = new Map<string, Promise<RecentStateBills>>();
+
+export interface RecentStateBills {
+  bills: StateBill[];
+  /** How many bills the session has besides filler. */
+  total: number;
+  sessions: SessionChoice[];
+}
+
+/**
+ * The 10 most recently active bills of a state's newest session on file (leaving out
+ * filler and bills with no recorded action yet), and the sessions a reader can pick.
+ */
+export function loadRecentStateBills(state: string): Promise<RecentStateBills> {
+  let recent = recentStateBills.get(state);
+  if (!recent) {
+    recent = (async () => {
+      const sessions = (await loadStateBillSessions()).get(state) ?? [];
+      const latest = (rows: StateBill[]) => rows.filter((b) => b.latest_action_text).slice(0, 10);
+      if (!sessions[0]) return { bills: [], total: 0, sessions };
+      if (DEMO) {
+        const rows = await select<StateBill>('state_bills', { state: `eq.${state}`, session: `eq.${sessions[0].id}` });
+        const bills = rows.filter((b) => !STATE_BILL_FILLER.test(b.title));
+        return { bills: latest(bills), total: bills.length, sessions };
+      }
+      const { rows, total } = await listStateBills({ state, session: sessions[0].id, limit: 40 });
+      return { bills: latest(rows), total, sessions };
+    })();
+    recentStateBills.set(state, recent);
+  }
+  return recent;
 }
 
 export interface VotePositionWithMember {
@@ -1298,12 +1318,27 @@ export const loadCouncilDistricts = memoByCity(async (city) =>
 
 // ---- Massachusetts and other state bills -----------------------------------
 
-/** State bills with a prerendered page (see the state_bills_prerender view). */
+/**
+ * State bills with a prerendered page: Massachusetts and Connecticut bills that moved
+ * (marked by the data Worker) in the newest session on file, plus any state bill with a
+ * published discussion or at least two followers. When a session is over its other bills
+ * lose their page, so pages don't pile up with each session; their addresses still open
+ * through the shared fallback.
+ */
 export const loadPrerenderStateBills = memo(async () => {
-  const ids = DEMO
-    ? (DEMO_TABLES.state_bills as unknown as StateBill[]).map((b) => b.id)
-    : (await selectAll<{ id: string }>('state_bills_prerender', { select: 'id', order: 'id.asc' })).map((r) => r.id);
-  return selectByIds<StateBill>('state_bills', 'id', ids, { select: STATE_BILL_COLUMNS, order: 'id.asc' });
+  if (DEMO) return DEMO_TABLES.state_bills as unknown as StateBill[];
+  const sessions = await loadStateBillSessions();
+  const notable = (await notableStateBills()).filter((b) => sessions.get(b.state)?.[0]?.id === b.session);
+  const followed = await selectAll<{ target_id: string }>('followed_targets', {
+    select: 'target_id',
+    target_type: 'eq.state_bill',
+    followers: 'gte.2',
+    order: 'target_id.asc',
+  });
+  const discussed = (await loadDiscussions()).filter((d) => d.target_type === 'state_bill' && d.target_id);
+  const wanted = await stateBillsByIds([...followed.map((f) => f.target_id), ...discussed.map((d) => d.target_id!)]);
+  const byId = new Map([...notable, ...wanted].map((b) => [b.id, b]));
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 });
 
 // ---- Discussions --------------------------------------------------------------

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
-import { STATE_BILL_COLUMNS, type StateBill } from '../lib/types';
+import type { StateBill } from '../lib/types';
 import { slug, stateBillHref } from '../lib/paths';
 import { redirectIfPrerendered } from '../lib/prerendered';
-import { select } from '../lib/rest';
+import { stateBillsByIds, stateBillsByNumber } from '../lib/state-data';
 import DiscussionRequest from './DiscussionRequest';
 import StateBillDetail from './StateBillDetail';
 import StateBillSponsors from './StateBillSponsors';
@@ -23,7 +23,7 @@ export default function StateBillFallback() {
       let row: StateBill | undefined;
       const id = q.get('id');
       if (id?.startsWith('ocd-bill/')) {
-        [row] = await select<StateBill>('state_bills', { id: `eq.${id}`, select: STATE_BILL_COLUMNS });
+        [row] = await stateBillsByIds([id]);
       } else {
         const st = (q.get('state') ?? '').toUpperCase();
         const session = q.get('session') ?? '';
@@ -31,12 +31,8 @@ export default function StateBillFallback() {
         if (!/^[A-Z]{2}$/.test(st) || !/^[a-z0-9-]+$/.test(billSlug)) return setState('missing');
         // "h-1234" → "H 1234" / "H1234"; compare slugs to tolerate either spelling.
         const parts = billSlug.toUpperCase().split('-');
-        const candidates = await select<StateBill>('state_bills', {
-          select: STATE_BILL_COLUMNS,
-          state: `eq.${st}`,
-          or: `(identifier.eq.${parts.join(' ')},identifier.eq.${parts.join('')})`,
-          limit: 20,
-        });
+        // From every session held, newest first: an address without a session opens the latest.
+        const candidates = await stateBillsByNumber(st, [parts.join(' '), parts.join('')]);
         row = candidates.find((b) => slug(b.identifier) === billSlug && (!session || slug(b.session) === session));
       }
       if (!row) return setState('missing');

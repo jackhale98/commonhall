@@ -598,7 +598,7 @@ function DiscussionForm(props: {
     }
     try {
       const client = await getClient();
-      const t = read.type === 'state_bill_page' ? await findStateBill(client, read) : read;
+      const t = read.type === 'state_bill_page' ? await findStateBill(read) : read;
       if (!t) return setLinkError('We don’t have that state bill.');
       const looked = (await namesOf(client, [t])).get(targetKey(t)) ?? null;
       setFound(looked);

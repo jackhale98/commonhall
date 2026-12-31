@@ -21,8 +21,12 @@ interface Props {
 
 const { code } = Astro.props;
 const name = stateName(code);
-const { bills, total } = await loadRecentStateBills(code);
-const coverage = (await loadStateBillCoverage()).get(code);
+const { bills, total, sessions } = await loadRecentStateBills(code);
+// The page opens on the newest session with bills on file; Open States' count is for the
+// session being loaded, so it is only shown when that is the same one.
+const shown = sessions[0];
+const counted = (await loadStateBillCoverage()).get(code);
+const coverage = counted && (!shown || counted.session === shown.id) ? counted : undefined;
 // Some states' bills can have discussions (a city's are on the city's pages).
 const hasDiscussions = Boolean(stateFeatures(code)?.discussions);
 const jurisdiction = code.toLowerCase();
@@ -37,11 +41,11 @@ const discussions = hasDiscussions
   <h2 class="h-small">State bills</h2>
   <DataFreshness
     {...SOURCES.stateBills}
-    coverage={`state-bills:${code}`}
+    coverage={coverage ? `state-bills:${code}` : undefined}
     what={coverage ? `bills in the ${coverage.session} session` : 'bills'}
-    scope={coverage ? `Bills of the ${coverage.session} session.` : undefined}
+    scope={shown ? `Newest session on file: ${shown.label}.` : undefined}
   />
-  <StateBills client:load state={code} initial={bills} total={total} />
+  <StateBills client:load state={code} initial={bills} total={total} sessions={sessions} />
   {hasDiscussions && (
     <section aria-labelledby="say-h">
       <h2 id="say-h">Have your say</h2>
