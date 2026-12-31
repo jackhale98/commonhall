@@ -1,8 +1,8 @@
 /**
  * The state sync's writes to CommonHall's data Worker (workers/data,
  * docs/decisions.md §133), which keeps state legislature data in Cloudflare D1. Every
- * write is idempotent (only changed rows are written; dropping old sessions twice
- * deletes nothing the second time), so HttpClient's retries are safe.
+ * write is idempotent (only changed rows are written), so HttpClient's retries are
+ * safe. Nothing is deleted there: D1 keeps past sessions (§146).
  */
 import { HttpClient, type FetchLike } from '@civic/congress-client';
 
@@ -52,11 +52,5 @@ export class StateDataClient {
     if (items.length === 0) return 0;
     const result = await this.post<{ written: number }>('/v1/ingest/bills', { items });
     return result.written;
-  }
-
-  /** Drop a state's older sessions, keeping the bills in `keep`; returns bills deleted. */
-  async dropOldSessions(state: string, session: string, keep: string[]): Promise<number> {
-    const result = await this.post<{ deleted: number }>('/v1/ingest/drop-sessions', { state, session, keep });
-    return result.deleted;
   }
 }

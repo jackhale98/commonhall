@@ -507,13 +507,7 @@ export function billRound(first: string[], others: string[]): string[] {
   return Array.from({ length: n }, (_, i) => [first[i % first.length]!, others[i % others.length]!]).flat();
 }
 
-async function refreshSessions(
-  sql: Sql,
-  client: OpenStatesClient,
-  cursor: StateCursor,
-  now: Date,
-  stateData?: StateDataClient,
-): Promise<number> {
+async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: StateCursor, now: Date): Promise<number> {
   const result = await client.jurisdictions();
   let written = 0;
   const sessions = { ...(cursor.sessions ?? {}) };
@@ -542,12 +536,12 @@ async function refreshSessions(
       // A new session: start over for this state and drop the old session's bills, except
       // those people follow, discuss or asked to discuss (CLAUDE.md rule 5): they keep
       // their pages and the follows and discussions keep their target.
+      // Only Postgres drops them; the data Worker (D1) keeps every session (decisions §146).
       const kept = await keptTargets(sql, 'state_bill');
       const removed = await sql`
         delete from public.state_bills
          where state = ${state} and session <> ${session.identifier} and id <> all(${[...kept]}::text[]) returning 1`;
       written += removed.length;
-      if (stateData) await stateData.dropOldSessions(state, session.identifier, [...kept]);
       bills[state] = { session: session.identifier };
     }
     sessions[state] = session.identifier;
@@ -684,7 +678,7 @@ export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOpt
   try {
     const checked = cursor.sessionsCheckedAt ? new Date(cursor.sessionsCheckedAt).getTime() : 0;
     if (now().getTime() - checked > SESSIONS_EVERY_MS || !cursor.sessions) {
-      run.rowsWritten += await refreshSessions(run.sql, client, cursor, now(), stateData);
+      run.rowsWritten += await refreshSessions(run.sql, client, cursor, now());
       await run.checkpoint(cursor);
     }
     const order = (await stateOrder(run.sql, cursor, options.states)).filter((state) => cursor.sessions?.[state]);

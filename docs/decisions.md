@@ -2555,8 +2555,8 @@ so the state legislature tables move there.
   `state_bills_prerender`). Each roll-call position carries the legislator's party
   when it was stored, so party unity needs no join to Supabase. Search uses an FTS5
   trigram index in place of `pg_trgm`.
-- **Old sessions** are dropped in D1 exactly as in Postgres: the sync sends the bills
-  people follow, discuss or asked to discuss, and those are kept (rule 5).
+- **Old sessions** were to be dropped in D1 exactly as in Postgres. Reversed in §146: D1
+  keeps them.
 - **In phases.** (1) The Worker is deployed, the sync writes to both databases, and
   the "Copy state data to D1" workflow copies what Postgres holds. (2) The site and
   its build read from the Worker. (3) The Postgres tables are dropped, and the
@@ -2766,3 +2766,21 @@ Requests under **People asked about** could only be answered with a discussion, 
 items that won't get one stayed forever. **Remove** deletes an item's requests, signed in and
 signed out, up to the newest one the maintainer saw. They are deleted instead of hidden, so
 there is no second list to keep, and the item returns by itself if someone asks again.
+
+## 146. D1 keeps past state sessions
+
+Dropping a state's old session when its next one starts (§22) was a rule for Supabase's
+500 MB. This reverses it for D1, where there is room: 113,076 bills, with the
+Massachusetts and Connecticut detail, take 175 MB.
+
+- **The sync no longer asks D1 to drop anything.** Postgres still drops an old session,
+  sparing what people follow, discuss or asked to discuss (rule 5), until its tables go in
+  phase 3 of §133. This landed before the January 2027 sessions, when New York alone would
+  have lost about 22,000 bills. Sessions dropped before the copy to D1 are not reloaded.
+- **Size.** A two-year cycle at today's level of detail is about 175 MB, and the plan's 5 GB
+  is shared with other apps. CommonHall's own ceiling is 2 GB. A size check for D1, warning
+  at 1.5 GB, is still to be built, and comes before more states get full detail.
+- **Before the site reads from D1 (phase 2)**, the Worker's reads have to say which session
+  they mean. Lists, search and lookups by bill number cover every session a state has
+  stored, bill numbers repeat between sessions, and prebuilt pages would grow with each
+  one. The Worker's `drop-sessions` route is now unused and can go in the same change.
