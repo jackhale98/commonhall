@@ -8,7 +8,7 @@ export default function BillSeats({ billType, status }: { billType: string; stat
   return (
     <p class="bill-stage">
       <span class="bill-seats" aria-hidden="true">
-        {statusSteps(billType).map((_, i) => (
+        {statusSteps(billType, status).map((_, i) => (
           <i class={i < current ? 'on' : i === current ? 'now' : undefined} />
         ))}
       </span>

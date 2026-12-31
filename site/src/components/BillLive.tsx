@@ -90,7 +90,12 @@ export default function BillLive(props: Props) {
 
   return (
     <div class="bill-live">
-      <StatusTracker billType={props.billType} status={live.status} />
+      <StatusTracker
+        billType={props.billType}
+        status={live.status}
+        latestAction={live.latest_action_text}
+        latestDate={live.latest_action_date}
+      />
       {live.latest_action_text && (
         <div class="latest-action" aria-live="polite">
           <h2 class="h-small">Latest action</h2>

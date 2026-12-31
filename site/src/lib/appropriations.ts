@@ -69,17 +69,26 @@ export type FundingKind = 'regular' | 'package' | 'continuing';
 
 /** How far a bill has got: Congress.gov's status, with "reported" for a bill a committee sent to the floor. */
 export type FundingStage =
-  'introduced' | 'reported' | 'passed_house' | 'passed_senate' | 'passed_both' | 'to_president' | 'vetoed' | 'law';
+  | 'introduced'
+  | 'reported'
+  | 'passed_house'
+  | 'passed_senate'
+  | 'resolving_differences'
+  | 'passed_both'
+  | 'to_president'
+  | 'vetoed'
+  | 'law';
 
 const RANK: Record<FundingStage, number> = {
   introduced: 0,
   reported: 1,
   passed_house: 2,
   passed_senate: 2,
-  passed_both: 3,
-  vetoed: 4,
-  to_president: 4,
-  law: 5,
+  resolving_differences: 3,
+  passed_both: 4,
+  vetoed: 5,
+  to_president: 5,
+  law: 6,
 };
 
 export const STAGE_LABELS: Record<FundingStage, string> = {
@@ -87,6 +96,7 @@ export const STAGE_LABELS: Record<FundingStage, string> = {
   reported: 'Reported by committee',
   passed_house: 'Passed House',
   passed_senate: 'Passed Senate',
+  resolving_differences: 'Passed in two versions',
   passed_both: 'Passed Congress',
   to_president: 'To President',
   vetoed: 'Vetoed',
@@ -188,7 +198,8 @@ const furthest = <T extends { stage: FundingStage; latest_action_date: string | 
 
 const passed = (stage: FundingStage | undefined, chamber: 'house' | 'senate') =>
   !!stage &&
-  (stage === 'passed_both' ||
+  (stage === 'resolving_differences' ||
+    stage === 'passed_both' ||
     stage === 'to_president' ||
     stage === 'vetoed' ||
     stage === 'law' ||

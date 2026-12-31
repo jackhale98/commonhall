@@ -34,7 +34,8 @@ about, and take part in moderated public discussions.
   chamber, status, policy area, sponsor's party or whether it has a discussion. The
   list opens on bills that moved past committee, latest action first; all activity
   is one click away.
-- Read a bill's plain status tracker, summary, full action history, sponsor,
+- Read a bill's plain status tracker (which says when the House and Senate passed
+  different versions), summary, full action history, sponsor,
   cosponsors (with a party breakdown) and related roll-call votes. A House bill's
   page links the constitutional provisions its sponsor cites as Congress's authority
   to the clause in [Res Publica](https://respublicalibrary.org/), our sister library

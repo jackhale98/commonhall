@@ -93,6 +93,7 @@ describe('stageOf', () => {
     expect(
       stageOf({ status: 'in_committee', latest_action_text: 'Referred to the Committee on Appropriations.' }),
     ).toBe('introduced');
+    expect(stageOf({ status: 'resolving_differences', latest_action_text: null })).toBe('resolving_differences');
     expect(stageOf({ status: 'passed_house', latest_action_text: 'Received in the Senate.' })).toBe('passed_house');
   });
 });

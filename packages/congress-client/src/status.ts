@@ -12,6 +12,7 @@ export const BILL_STATUSES = [
   'in_committee',
   'passed_house',
   'passed_senate',
+  'resolving_differences',
   'passed_both',
   'agreed',
   'to_president',
@@ -33,6 +34,7 @@ export const STATUS_LABELS: Record<BillStatus, string> = {
   in_committee: 'In committee',
   passed_house: 'Passed House',
   passed_senate: 'Passed Senate',
+  resolving_differences: 'Passed in two versions',
   passed_both: 'Passed Congress',
   agreed: 'Agreed to',
   to_president: 'To President',
@@ -47,14 +49,24 @@ const PASSED_HOUSE = [
   /^resolution agreed to in house/i,
 ];
 const PASSED_SENATE = [/^passed\/agreed to in senate/i, /^passed senate\b/i, /^resolution agreed to in senate/i];
-// Final agreement between chambers, e.g. "On motion that the House agree to the
-// Senate amendment Agreed to by recorded vote: 218 - 214" or "Senate agreed to
-// House amendment". Rejected motions do not match because they lack "agreed to".
-const RESOLVING_BOTH = [
-  /^(resolving differences -- )?(house|senate) agreed to (the )?(senate|house) amendment/i,
-  /^(resolving differences -- )?(house|senate) concurred in (the )?(senate|house) amendment/i,
-  /^on motion that the (house|senate) (agree|concur) (to|in) the (senate|house) amendments?\b.*\bagreed to\b/i,
-  /^conference report agreed to in (house|senate)/i,
+/** Congress.gov's prefix on its own copy of a chamber's action. */
+const RESOLVING_PREFIX = /^resolving differences -- (house|senate) actions: /i;
+// One chamber taking the other's changes, e.g. "On motion that the House suspend the
+// rules and agree to the Senate amendment Agreed to by voice vote" or "Senate agreed to
+// the House amendment to S. 1071". A motion to disagree, or one that failed, is not this.
+const TOOK_CHANGES = [
+  /^(house|senate) (agreed|concurred)\b.*\bamendments?\b/i,
+  /^on motion that the (house|senate)\b.*?\b(agree|concur|recede)\b.*\bamendments?\b.*\bagreed to (by|without)\b/i,
+];
+const CONFERENCE_AGREED = /^conference report agreed to in (house|senate)/i;
+/** The second chamber passed the bill with changes, so the two have not passed the same text. */
+const WITH_CHANGES = /\bwith (an )?amendments?\b|, as amended\b/i;
+// The House's passage line doesn't always say "as amended"; what the Senate then does with
+// the bill shows it. Anchored, because a rule for debate can name other bills' amendments.
+const SENT_BACK = [
+  /^message on (house|senate) action received\b.*\b(house|senate) amendments?\b/i,
+  /\bmessage from the (house|senate) considered\b/i,
+  /\b(house|senate) message to accompany\b/i,
 ];
 const REFERRED = [/^referred to\b/i, /\breferred to the (house )?(committee|subcommittee)/i];
 const PRESENTED = [/^presented to president/i];
@@ -75,11 +87,15 @@ export function deriveStatus(billType: string, actions: StatusAction[]): BillSta
   let presented = false;
   let vetoed = false;
   let law = false;
+  let changed = false;
+  let settled = false;
+  const conference = new Set<string>();
+  const secondPassed = type.startsWith('h') ? PASSED_SENATE : PASSED_HOUSE;
 
   // Order does not matter: each action only sets flags, and the precedence below
   // makes later facts win (a veto followed by an override ends in "law").
   for (const action of actions) {
-    const text = (action.text ?? '').trim();
+    const text = (action.text ?? '').trim().replace(RESOLVING_PREFIX, '');
     const kind = (action.type ?? '').toLowerCase();
     if (!text) continue;
 
@@ -99,11 +115,19 @@ export function deriveStatus(billType: string, actions: StatusAction[]): BillSta
       presented = true;
       continue;
     }
-    if (any(RESOLVING_BOTH, text)) {
-      house = true;
-      senate = true;
+    const conferred = CONFERENCE_AGREED.exec(text);
+    if (conferred) {
+      conference.add(conferred[1]!.toLowerCase());
+      house = senate = changed = true;
       continue;
     }
+    if (any(TOOK_CHANGES, text) && !/\bdisagree\b/i.test(text)) {
+      house = senate = changed = true;
+      // "Agreed to the Senate amendment with an amendment" sends it back again.
+      if (!WITH_CHANGES.test(text)) settled = true;
+      continue;
+    }
+    if (any(SENT_BACK, text) || (any(secondPassed, text) && WITH_CHANGES.test(text))) changed = true;
     if (any(PASSED_HOUSE, text)) house = true;
     if (any(PASSED_SENATE, text)) senate = true;
     if (any(REFERRED, text) || kind === 'committee') referred = true;
@@ -113,15 +137,29 @@ export function deriveStatus(billType: string, actions: StatusAction[]): BillSta
   if (vetoed) return 'vetoed';
   if (presented) return 'to_president';
   if (simpleResolution && (house || senate)) return 'agreed';
-  if (house && senate) return 'passed_both';
+  if (house && senate) return changed && !settled && conference.size < 2 ? 'resolving_differences' : 'passed_both';
   if (house) return 'passed_house';
   if (senate) return 'passed_senate';
   if (referred) return 'in_committee';
   return 'introduced';
 }
 
-/** Steps for the status tracker on bill pages. Simple resolutions stop at their own chamber. */
-export function statusSteps(billType: string): { key: string; label: string }[] {
+/**
+ * The chamber that has just voted down the other's changes, from a bill's latest action
+ * ("On motion that the House ... agree to the Senate amendments Failed by the Yeas and
+ * Nays"), or null. It can still vote again.
+ */
+export function rejectedChanges(latestAction: string | null | undefined): 'House' | 'Senate' | null {
+  const text = (latestAction ?? '').trim().replace(RESOLVING_PREFIX, '');
+  const m = /^on motion that the (house|senate)\b.*?\b(agree|concur)\b.*\bamendments?\b.*\bfailed by\b/i.exec(text);
+  return m ? (m[1]!.toLowerCase() === 'house' ? 'House' : 'Senate') : null;
+}
+
+/**
+ * Steps for the status tracker on bill pages. Simple resolutions stop at their own chamber.
+ * A bill the second chamber changed gets one more: the two have to agree on one text.
+ */
+export function statusSteps(billType: string, status?: string): { key: string; label: string }[] {
   const type = billType.toLowerCase();
   if (type === 'hres' || type === 'sres') {
     return [
@@ -136,7 +174,12 @@ export function statusSteps(billType: string): { key: string; label: string }[] 
     { key: 'introduced', label: 'Introduced' },
     { key: 'in_committee', label: 'Committee' },
     { key: `passed_${first.toLowerCase()}`, label: `Passed ${first}` },
-    { key: 'passed_both', label: `Passed ${second}` },
+    ...(status === 'resolving_differences'
+      ? [
+          { key: 'resolving_differences', label: `Passed ${second}, with changes` },
+          { key: 'same_text', label: 'Both agree on one text' },
+        ]
+      : [{ key: 'passed_both', label: `Passed ${second}` }]),
   ];
   if (type === 'hconres' || type === 'sconres') return steps;
   return [...steps, { key: 'to_president', label: 'To President' }, { key: 'law', label: 'Law' }];
@@ -148,12 +191,13 @@ export function statusSteps(billType: string): { key: string; label: string }[] 
  * shows the first-chamber step as incomplete.
  */
 export function statusStepIndex(billType: string, status: BillStatus): number {
-  const steps = statusSteps(billType).map((s) => s.key);
+  const steps = statusSteps(billType, status).map((s) => s.key);
   const rank: Record<BillStatus, string> = {
     introduced: 'introduced',
     in_committee: 'in_committee',
     passed_house: 'passed_house',
     passed_senate: 'passed_senate',
+    resolving_differences: 'resolving_differences',
     passed_both: 'passed_both',
     agreed: 'agreed',
     to_president: 'to_president',

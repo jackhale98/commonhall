@@ -26,7 +26,15 @@ interface Props {
  * since most of each day's activity is new bills sent to committee. Simple and
  * concurrent resolutions "agreed to" (mostly commemorations) are left out.
  */
-export const MOVING = ['passed_house', 'passed_senate', 'passed_both', 'to_president', 'vetoed', 'law'];
+export const MOVING = [
+  'passed_house',
+  'passed_senate',
+  'resolving_differences',
+  'passed_both',
+  'to_president',
+  'vetoed',
+  'law',
+];
 
 /** The opening view (only bills that moved) applies until the reader filters or searches. */
 const unfiltered = (f: Filters) =>

@@ -55,6 +55,7 @@ const STAGES: { label: string; statuses: string[] }[] = [
   { label: 'Introduced', statuses: ['introduced'] },
   { label: 'In committee', statuses: ['in_committee'] },
   { label: 'Passed one chamber', statuses: ['passed_house', 'passed_senate'] },
+  { label: 'Passed in two versions', statuses: ['resolving_differences'] },
   { label: 'Passed both chambers', statuses: ['passed_both'] },
   { label: 'Sent to the President', statuses: ['to_president'] },
   { label: 'Became law', statuses: ['law'] },

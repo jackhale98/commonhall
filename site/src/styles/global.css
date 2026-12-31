@@ -596,6 +596,9 @@ th {
     flex-direction: row;
     text-align: left;
   }
+  .tracker-long {
+    grid-template-rows: repeat(4, auto);
+  }
   .step + .step::before {
     display: none;
   }
@@ -625,6 +628,14 @@ th {
 }
 .step-current .step-name {
   font-weight: 650;
+}
+.step-note {
+  display: block;
+  color: var(--text);
+  font-weight: 650;
+}
+.tracker-note {
+  max-width: 42rem;
 }
 
 .latest-action {

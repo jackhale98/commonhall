@@ -2682,3 +2682,15 @@ qualifying bills in three small partial indexes and looks up discussed and follo
 by id. On test data of that size the lists take 2 and 7 milliseconds instead of 78 and 587,
 with the same rows. A view's condition and its index's must match; a test checks that the
 indexes are used. Failed reads now name their table in the build log.
+
+## 141. Passed by both chambers means the same text
+
+A bill counted as "Passed Congress" once each chamber had passed it. H.R. 6504 showed why
+that is wrong: the Senate passed it with its text replaced, and the House voted that version
+down. Eleven bills were wrong on December 31, 2026. A bill the second chamber changed is now
+`resolving_differences`, shown as "Passed in two versions", until one chamber takes the
+other's changes as they are or both agree to a conference report. The tracker then has one
+more step, "Both agree on one text", which says if a chamber's latest vote was no. The
+House's passage line doesn't always say it amended a bill, so the Senate's later "message
+from the House" lines count too. Migration 087 corrects the stored bills from their stored
+actions, with no upstream requests.

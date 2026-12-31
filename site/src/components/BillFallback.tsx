@@ -173,7 +173,12 @@ export default function BillFallback() {
       </header>
 
       <section aria-label="Status" style={{ marginTop: '1.5rem' }}>
-        <StatusTracker billType={bill.bill_type} status={bill.status} />
+        <StatusTracker
+          billType={bill.bill_type}
+          status={bill.status}
+          latestAction={bill.latest_action_text}
+          latestDate={bill.latest_action_date}
+        />
         {bill.latest_action_text && (
           <div class="latest-action">
             <h2 class="h-small">Latest action</h2>
