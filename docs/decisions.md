@@ -2846,7 +2846,7 @@ hearings, nominations and everything people write stay in Supabase for now.
   until then going back is a revert of the site.
 - **An outage has the same two alarms as §147:** the build fails when the Worker is down or
   holds no bills, and the last site stays up.
-- **Released in two steps:** the tables and the job first, the site once the job's daily
-  comparison has passed.
+- **Released in two steps** on December 31, 2026: the tables and the job first, then the site,
+  once every bill in D1 had been compared with Supabase and matched.
 - Checked on December 31, 2026 against a full copy: the same 2,948 prebuilt bills, the same
   vote, party-line and co-sponsor figures for every member, and the same text on 59 pages.
