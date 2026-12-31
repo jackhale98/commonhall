@@ -70,6 +70,9 @@ beforeAll(async () => {
     insert into public.town_budgets (state, town, fiscal_year, property_tax, mill_rate)
     values ('CT', 'BRISTOL', 2027, 100000000.10, 28.5) on conflict do nothing`;
   await sql`
+    insert into public.state_sessions (state, identifier, name) values ('MA', '194th', '194th Legislature')
+    on conflict do nothing`;
+  await sql`
     insert into public.local_matter_actions (matter_id, seq, action_name)
     select m.id, n, 'Step ' || n from (select id from public.local_matters order by id limit 3) m, generate_series(101, 103) n`;
   await sql`select private.queue_all_public_data()`;
@@ -99,6 +102,24 @@ describe('sync-public-data', () => {
       // Council matters also have the number their search index uses.
       const extra = t.tab === 'local_matters' ? ['seq'] : [];
       expect(stored.map((c) => c.name).sort()).toEqual([...t.columns, ...extra].sort());
+    }
+  });
+
+  it('finds a group whatever the type of its column', async () => {
+    // A new type here needs a row of its own below.
+    const types = await sql<{ type: string }[]>`
+      select distinct format_type(a.atttypid, a.atttypmod) as type
+        from private.public_data_tables t
+        join pg_attribute a on a.attrelid = format('public.%I', t.tab)::regclass and a.attname = t.group_column
+       order by 1`;
+    expect(types.map((t) => t.type)).toEqual(['bigint', 'character(2)', 'date', 'text']);
+    for (const [table, key] of [
+      ['state_sessions', 'MA'],
+      ['town_budgets', 'BRISTOL'],
+    ] as const) {
+      const [row] = await sql<{ n: number }[]>`
+        select jsonb_array_length(private.public_data_rows(${table}, array[${key}]::text[])) as n`;
+      expect(row!.n, table).toBe(1);
     }
   });
 
