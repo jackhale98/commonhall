@@ -4,6 +4,7 @@ import DiscussionLink from '../../../../components/DiscussionLink.astro';
 import BillFacts from '../../../../components/BillFacts';
 import CitedAuthority from '../../../../components/CitedAuthority';
 import ActionTimeline from '../../../../components/ActionTimeline';
+import { billJourney } from '@civic/congress-client/journey';
 import BillLive from '../../../../components/BillLive';
 import FollowButton from '../../../../components/FollowButton';
 import VoteList from '../../../../components/VoteList';
@@ -154,6 +155,7 @@ const restBlocks = summaryRest.map(summaryBlock);
           latest_action_date={bill.latest_action_date}
           latest_action_text={bill.latest_action_text}
           actions={[]}
+          path={billJourney(bill.bill_type, bill.status, liveActions)}
         />
       </section>
 

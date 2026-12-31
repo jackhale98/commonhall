@@ -2694,3 +2694,20 @@ more step, "Both agree on one text", which says if a chamber's latest vote was n
 House's passage line doesn't always say it amended a bill, so the Senate's later "message
 from the House" lines count too. Migration 087 corrects the stored bills from their stored
 actions, with no upstream requests.
+
+## 142. A bill's path is drawn across the House, the Senate and the President
+
+Adds to §141. A single line can't show a bill going back to a chamber it has already left,
+which is where §141's mistake came from. Bills that have passed a chamber now get a lane for
+each of the three and one line that crosses between them. The others, most bills, keep the
+plain line: they have no path to show.
+
+- **Only steps that moved the bill** (`billJourney` in `packages/congress-client`): each
+  vote to pass, reject or change it, committee reports, vetoes and the law number. Across the
+  1,214 bills of the 119th Congress that had passed a chamber, most have four or five and
+  none more than nine, where a law can have 60 actions. The full list stays below in the timeline.
+- **What comes next is dashed** and stops at the President; the path isn't a forecast.
+- **On a phone it runs down the page**, the House on the left and the Senate on the right.
+- It is drawn with CSS borders at build time, so it works without JavaScript. Browsers
+  recompute it only when the bill has moved since the build, from the actions the timeline
+  already reads. Screen readers get an ordered list that names the chamber at each step.

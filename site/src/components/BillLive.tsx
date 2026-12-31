@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { billJourney, type JourneyStep } from '@civic/congress-client/journey';
 import type { BillStatus } from '@civic/congress-client/status';
 import { formatDate } from '../lib/format';
 import { select } from '../lib/rest';
@@ -27,6 +28,8 @@ interface Props extends Live {
    * (once as HTML, once as the island's props).
    */
   builtActions?: number;
+  /** Summary: the bill's path as built (billJourney), so the actions aren't in the page again. */
+  path?: JourneyStep[];
   children?: ComponentChildren;
 }
 
@@ -45,15 +48,30 @@ const currentBill = (id: string) => {
   return current.get(id)!;
 };
 
+/** The actions as they are now, read once for both islands. */
+const newActions = new Map<string, Promise<Action[]>>();
+const currentActions = (id: string) => {
+  if (!newActions.has(id))
+    newActions.set(
+      id,
+      select<Action>('bill_actions', {
+        bill_id: `eq.${id}`,
+        select: 'seq,action_date,text,chamber,source_system',
+        order: 'seq.asc',
+      }),
+    );
+  return newActions.get(id)!;
+};
+
 /**
  * The live parts of a prerendered bill page. Renders the build-time values (so
- * the page works without JavaScript), then fetches the current status once; the
- * timeline re-reads the actions only when there is a newer one than the build had.
+ * the page works without JavaScript), then fetches the current status once. The
+ * actions, for the path and the timeline, are read again only when there is a newer one.
  */
 export default function BillLive(props: Props) {
   const [live, setLive] = useState<Live>(props);
   const [checked, setChecked] = useState<'idle' | 'fresh' | 'error'>('idle');
-  /** Actions read from the database because the build's are out of date (timeline only). */
+  /** Actions read from the database because the build's are out of date (for the path and the timeline). */
   const [fresh, setFresh] = useState<Action[] | null>(null);
   const built = props.builtActions ?? props.actions.length;
 
@@ -64,14 +82,8 @@ export default function BillLive(props: Props) {
         const row = await currentBill(props.billId);
         if (cancelled || !row) return;
         const newer = (row.latest_action_date ?? '') > (props.latest_action_date ?? '');
-        const actions =
-          props.part === 'timeline' && (newer || built === 0)
-            ? await select<Action>('bill_actions', {
-                bill_id: `eq.${props.billId}`,
-                select: 'seq,action_date,text,chamber,source_system',
-                order: 'seq.asc',
-              })
-            : null;
+        const stale = newer || (props.part === 'timeline' && built === 0);
+        const actions = stale ? await currentActions(props.billId) : null;
         if (cancelled) return;
         setLive((prev) => ({ ...prev, ...row, actions: actions ?? prev.actions }));
         if (actions) setFresh(actions);
@@ -95,6 +107,7 @@ export default function BillLive(props: Props) {
         status={live.status}
         latestAction={live.latest_action_text}
         latestDate={live.latest_action_date}
+        path={fresh ? billJourney(props.billType, live.status, fresh) : props.path}
       />
       {live.latest_action_text && (
         <div class="latest-action" aria-live="polite">

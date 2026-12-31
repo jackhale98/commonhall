@@ -40,6 +40,8 @@ about, and take part in moderated public discussions.
   page links the constitutional provisions its sponsor cites as Congress's authority
   to the clause in [Res Publica](https://respublicalibrary.org/), our sister library
   of founding texts.
+- See a bill's path at a glance: once a chamber has passed it, one line shows it crossing
+  between the House, the Senate and the President, with each vote and date.
 - See every roll-call vote: the result, the share needed when it is more than a
   majority, a party-by-party breakdown and how each member voted. The votes page
   highlights the closest votes.

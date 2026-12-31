@@ -14,6 +14,7 @@ import BillFacts from './BillFacts';
 import CitedAuthority from './CitedAuthority';
 import DiscussionRequest from './DiscussionRequest';
 import FollowButton from './FollowButton';
+import { billJourney } from '@civic/congress-client/journey';
 import StatusTracker from './StatusTracker';
 import Loader from './Loader';
 import VoteList, { type VoteListItemData } from './VoteList';
@@ -178,6 +179,7 @@ export default function BillFallback() {
           status={bill.status}
           latestAction={bill.latest_action_text}
           latestDate={bill.latest_action_date}
+          path={billJourney(bill.bill_type, bill.status, view.actions)}
         />
         {bill.latest_action_text && (
           <div class="latest-action">
