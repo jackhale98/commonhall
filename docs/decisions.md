@@ -2820,7 +2820,7 @@ members those name are copied to the data Worker's D1 database, and the site and
 read them there (`site/src/lib/congress-data.ts`). Members' own pages, committee rosters,
 hearings, nominations and everything people write stay in Supabase for now.
 
-- **Triggers note what changed, and one job sends it.** Five jobs write these tables, so
+- **Triggers note what changed, and one job sends it.** Several jobs write these tables, so
   asking each to write twice would miss one sooner or later. A trigger on each table queues
   the changed item in `private.congress_queue`, in the change's own transaction, and
   `sync-congress-data` sends whole items every 10 minutes. An item changed while it was being
@@ -2829,7 +2829,7 @@ hearings, nominations and everything people write stay in Supabase for now.
 - **Failures reach the health check (rule 6).** The job fails when a change has waited over a
   day, when the Worker refuses one, and when its daily comparison finds a different number of
   bills, roll calls or positions. `select private.queue_all_congress()` sends everything again.
-- **D1 keeps every Congress whole.** The monthly trim (§134) still thins past Congresses in
+- **D1 keeps every Congress whole.** The monthly trim (§77) still thins past Congresses in
   Supabase, but not an item waiting to be sent, and a thinned item never replaces the full one.
   A past bill's history and a past roll call's positions therefore stay on the site.
 - **A bill is one row.** Its actions, co-sponsors, subjects and committees are JSON in the
