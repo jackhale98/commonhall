@@ -381,13 +381,17 @@ export default function AccountPanel() {
           <li>
             A random account number: <code class="account-number">{who.id}</code>
           </li>
-          <li>{count(who.passkeys.length, 'passkey')}: the public half, and the day it was added</li>
+          <li>{count(who.passkeys.length, 'passkey')}: the public half, a count of uses, and the day it was added</li>
           <li>{count(who.follows.length, 'follow')}, without when</li>
-          <li>Scrambled copies of your recovery code and of where you’re signed in</li>
+          <li>A scrambled copy of your recovery code</li>
+          <li>
+            For each browser you’re signed in on, a scrambled copy of its random sign-in key and the day it expires. Not
+            which device it is, or where it is
+          </li>
           {who.maintainer && <li>That you’re a maintainer, and a year’s record of the discussions you changed</li>}
         </ul>
         <p class="small muted">
-          Nothing else: no email, name, address or districts. <a href={href('privacy/')}>More on privacy</a>
+          Nothing else: no email, name, address, location or districts. <a href={href('privacy/')}>More on privacy</a>
         </p>
         <p class="cluster">
           <button type="button" onClick={() => signOut(true)} disabled={busy}>
