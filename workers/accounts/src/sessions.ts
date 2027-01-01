@@ -91,7 +91,7 @@ export function requireTrust(session: Session): void {
   if (!session.trusted) throw new Refusal(403, 'confirm', 'Use your passkey again to confirm it’s you.');
 }
 
-/** Hourly: drop what has expired, and say it was done (see /health). */
+/** Hourly: drop what has expired. */
 export async function cleanUp(db: D1Database): Promise<void> {
   const at = now();
   await db.batch([
@@ -100,11 +100,15 @@ export async function cleanUp(db: D1Database): Promise<void> {
     db.prepare('update sessions set trusted_until = 0 where trusted_until between 1 and ?').bind(at),
     db.prepare('delete from challenges where expires_at <= ?').bind(at),
     db.prepare('delete from maintainer_log where at <= ?').bind(at - 365 * 86_400),
-    db
-      .prepare(
-        `insert into upkeep (job, finished_at) values ('clean-up', ?)
-         on conflict (job) do update set finished_at = excluded.finished_at`,
-      )
-      .bind(at),
   ]);
+}
+
+export async function markUpkeep(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `insert into upkeep (job, finished_at) values ('clean-up', ?)
+       on conflict (job) do update set finished_at = excluded.finished_at`,
+    )
+    .bind(now())
+    .run();
 }

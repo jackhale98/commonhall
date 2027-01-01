@@ -14,16 +14,16 @@ describe('discussion rules', () => {
   });
   it('requires a saved address in the jurisdiction and district when residency is required', () => {
     expect(meetsResidency(boston, null)).toBe(false);
-    expect(meetsResidency(boston, { state: 'MA', city: null, councilDistrict: null })).toBe(false);
-    expect(meetsResidency(boston, { state: 'MA', city: 'ma-boston', councilDistrict: 4 })).toBe(false);
-    expect(meetsResidency(boston, { state: 'MA', city: 'ma-boston', councilDistrict: 7 })).toBe(true);
-    expect(meetsResidency({ ...boston, district: null }, { state: 'MA', city: 'ma-boston', councilDistrict: 4 })).toBe(
+    expect(meetsResidency(boston, { state: 'MA', city: null, council_district: null })).toBe(false);
+    expect(meetsResidency(boston, { state: 'MA', city: 'ma-boston', council_district: 4 })).toBe(false);
+    expect(meetsResidency(boston, { state: 'MA', city: 'ma-boston', council_district: 7 })).toBe(true);
+    expect(meetsResidency({ ...boston, district: null }, { state: 'MA', city: 'ma-boston', council_district: 4 })).toBe(
       true,
     );
     expect(
       meetsResidency(
         { jurisdiction: 'ma', district: null, residency_required: true },
-        { state: 'NY', city: null, councilDistrict: null },
+        { state: 'NY', city: null, council_district: null },
       ),
     ).toBe(false);
     expect(meetsResidency({ ...boston, residency_required: false }, null)).toBe(true);

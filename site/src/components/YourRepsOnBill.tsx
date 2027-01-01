@@ -24,7 +24,7 @@ export default function YourRepsOnBill({ billId, sponsorId, cosponsorIds, votes 
 
   useEffect(() => {
     (async () => {
-      const d = await savedDistricts();
+      const d = savedDistricts();
       if (!d?.state) return;
       const found = await federalReps(d);
       if (votes.length && found.length) {

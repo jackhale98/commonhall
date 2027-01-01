@@ -5,10 +5,11 @@
  * Every route but /health answers only pages of the site itself, counts requests per
  * client, and acts on the account in the session cookie. No route takes an account id.
  */
-import { deleteDiscussion, listDiscussions, saveDiscussion } from './admin.ts';
+import { clientKey, networkKey } from '../../data/src/client.ts';
+import { clearRequests, deleteDiscussion, listDiscussions, saveDiscussion } from './admin.ts';
 import { polisId } from './crypto.ts';
-import { follow, listFollows, targets, unfollow } from './follows.ts';
-import { Refusal, clientKey, headers, networkKey, readBody, type Env } from './http.ts';
+import { follow, listFollows, shareFollowed, targets, unfollow } from './follows.ts';
+import { Refusal, headers, readBody, type Env } from './http.ts';
 import {
   addPasskey,
   addPasskeyOptions,
@@ -22,7 +23,7 @@ import {
   signUpOptions,
   type Outcome,
 } from './passkeys.ts';
-import { cleanUp, clearCookie, now, readSession, requireTrust, type Session } from './sessions.ts';
+import { cleanUp, clearCookie, markUpkeep, now, readSession, requireTrust, type Session } from './sessions.ts';
 
 type Body = Record<string, unknown>;
 interface Reply {
@@ -87,7 +88,13 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
     return { body: {}, setCookie: clearCookie };
   },
   'POST /v1/follows': async (env, session, body) => {
-    await follow(env.DB, session.accountId, targets(body.targets));
+    const list = targets(body.targets);
+    await follow(env.DB, session.accountId, list);
+    // At once, so nothing new is deleted before the hourly list. That one catches a failure here.
+    await env.DISCUSSIONS.setFollowed(
+      list.filter((t) => t.type !== 'discussion'),
+      true,
+    ).catch(() => undefined);
     return { body: {} };
   },
   'POST /v1/follows/remove': async (env, session, body) => {
@@ -99,6 +106,7 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
   'POST /v1/admin/discussions/delete': async (env, session, body) => ({
     body: await deleteDiscussion(env, session, body),
   }),
+  'POST /v1/admin/requests/clear': async (env, session, body) => ({ body: await clearRequests(env, session, body) }),
 };
 
 /** Whether the clean-up still runs and people can still join, for the scheduled health check. */
@@ -168,5 +176,8 @@ export default {
 
   async scheduled(_event: unknown, env: Env): Promise<void> {
     await cleanUp(env.DB);
+    // Marked as done only after both, so /health says when either stops.
+    await shareFollowed(env);
+    await markUpkeep(env.DB);
   },
 };

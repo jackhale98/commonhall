@@ -2,11 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PUBLIC_DATA_JOB,
   PublicDataClient,
+  keptTargets,
   runJob,
   sendPublicData,
   type PublicDataCursor,
   type Sql,
 } from '@civic/sync';
+import { setFollowed } from '../../workers/data/src/discussions.ts';
 import worker from '../../workers/data/src/index.ts';
 import { COPIED, tableOf } from '../../workers/data/src/tables.ts';
 import { testDb } from '../../workers/data/test/sqlite.ts';
@@ -154,6 +156,22 @@ describe('sync-public-data', () => {
 
     await sql`select private.queue_all_public_data()`;
     expect(await send()).toMatchObject({ status: 'ok', rowsWritten: 0 });
+  });
+
+  it('learns what the syncs here must keep, and forgets what nobody follows', async () => {
+    const kept = async () =>
+      (await sql<{ id: string }[]>`select target_id as id from private.kept_targets order by 1`).map((r) => r.id);
+    await setFollowed(d1, [
+      { type: 'bill', id: '119-hr-1' },
+      { type: 'local_matter', id: 'ma-boston-1' },
+    ]);
+    expect((await send()).status).toBe('ok');
+    expect(await kept()).toEqual(['119-hr-1', 'ma-boston-1']);
+    expect([...(await keptTargets(sql, 'local_matter'))]).toContain('ma-boston-1');
+    expect([...(await keptTargets(sql, 'local_matter', ['ma-boston-2']))]).toEqual([]);
+    await setFollowed(d1, [{ type: 'bill', id: '119-hr-1' }]);
+    await send();
+    expect(await kept()).toEqual(['119-hr-1']);
   });
 
   it('answers the budget views as Supabase does', async () => {

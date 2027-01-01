@@ -73,3 +73,4 @@ create table upkeep (
   job text primary key not null,
   finished_at integer not null
 ) strict;
+insert into upkeep (job, finished_at) values ('clean-up', unixepoch());

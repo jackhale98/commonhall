@@ -1,41 +1,38 @@
-import { describe, expect, it } from 'vitest';
-import { deviceName, isCancel, isExpired, isRejected, passkeyMessage } from './passkeys';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AccountError } from './auth';
+import { toBytes, toText } from './base64url';
+import { accountMessage, confirmed, isCancel } from './passkeys';
 
-/** The shapes supabase-js gives: a WebAuthnError wrapping the browser's DOMException, or an AuthApiError. */
-const wrapped = (name: string) =>
-  Object.assign(new Error('passthrough'), {
-    code: 'ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY',
-    cause: Object.assign(new Error(name), { name }),
-  });
-const api = (code: string, status: number) => Object.assign(new Error(code), { code, status });
+const named = (name: string) => Object.assign(new Error(name), { name });
 
 describe('passkeys', () => {
-  it('stay quiet when the prompt is closed or replaced', () => {
-    expect(isCancel(wrapped('NotAllowedError'))).toBe(true);
-    expect(isCancel(Object.assign(new Error('x'), { code: 'ERROR_CEREMONY_ABORTED' }))).toBe(true);
-    expect(isCancel(api('webauthn_verification_failed', 400))).toBe(false);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('carry bytes as base64url text and back', () => {
+    const bytes = new Uint8Array([0, 251, 255, 62, 63, 1]);
+    expect(toText(bytes.buffer)).toBe('APv_Pj8B');
+    expect(toBytes('APv_Pj8B')).toEqual(bytes);
   });
 
-  it('start the autofill again when its challenge expires, and speak up only when a chosen passkey is refused', () => {
-    expect(isExpired(api('webauthn_challenge_expired', 400))).toBe(true);
-    expect(isRejected(api('webauthn_verification_failed', 400))).toBe(true);
-    // Offline or blocked: no status, nothing to say.
-    expect(isRejected(new TypeError('Failed to fetch'))).toBe(false);
+  it('stay quiet when the prompt is closed', () => {
+    expect(isCancel(named('NotAllowedError'))).toBe(true);
+    expect(isCancel(new AccountError(400, 'expired', 'That took too long.'))).toBe(false);
   });
 
   it('explain failures in plain words', () => {
-    expect(passkeyMessage(api('passkey_disabled', 404), 'sign-in')).toMatch(/aren’t available/);
-    expect(passkeyMessage(wrapped('InvalidStateError'), 'add')).toMatch(/already has a passkey/);
-    expect(passkeyMessage(api('webauthn_verification_failed', 400), 'sign-in')).toMatch(/use the email link/);
+    expect(accountMessage(new AccountError(429, 'slow_down', 'Wait a minute.'))).toBe('Wait a minute.');
+    expect(accountMessage(named('InvalidStateError'))).toMatch(/already has a passkey/);
+    expect(accountMessage(new TypeError('Failed to fetch'))).toMatch(/couldn’t reach/);
   });
 
-  it('name a new passkey for the device it was made on', () => {
-    expect(
-      deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile'),
-    ).toBe('iPhone');
-    expect(deviceName('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15')).toBe('Mac');
-    expect(deviceName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0')).toBe('Windows');
-    expect(deviceName('Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/141.0 Mobile')).toBe('Android');
-    expect(deviceName('curl/8.0')).toBeNull();
+  it('pass on any refusal but the one that asks for the passkey again', async () => {
+    const refused = new AccountError(403, 'not_maintainer', 'This page is for maintainers.');
+    await expect(confirmed(() => Promise.reject(refused))).rejects.toBe(refused);
+    // Asked again: the prompt is closed, so the action isn't retried.
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ challenge: 'AA' })));
+    vi.stubGlobal('navigator', { credentials: { get: () => Promise.reject(named('NotAllowedError')) } });
+    const action = vi.fn(() => Promise.reject(new AccountError(403, 'confirm', 'Use your passkey again.')));
+    await expect(confirmed(action)).rejects.toMatchObject({ name: 'NotAllowedError' });
+    expect(action).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { getClient, hasStoredSession, savedDistricts } from '../lib/auth';
+import { followedIds, savedDistricts } from '../lib/auth';
 import { memberTag } from '../lib/format';
 import { href, memberHref } from '../lib/paths';
 import { inList, select } from '../lib/rest';
@@ -14,13 +14,8 @@ export default function YourMembers() {
   const [rows, setRows] = useState<Row[]>([]);
 
   useEffect(() => {
-    if (!hasStoredSession()) return;
     (async () => {
-      const client = await getClient();
-      const { data: session } = await client.auth.getSession();
-      if (!session.session) return;
-      const { data } = await client.from('follows').select('target_id').eq('target_type', 'member');
-      const ids = (data ?? []).map((f: { target_id: string }) => f.target_id);
+      const ids = await followedIds('member');
       if (!ids.length) return;
       const members = await select<Row>('members', {
         select: 'bioguide_id,name,party,state,district,chamber,photo_url',
@@ -28,7 +23,7 @@ export default function YourMembers() {
         order: 'name.asc',
       });
       // Your own senators and representative are listed above, under Your representatives.
-      const d = await savedDistricts();
+      const d = savedDistricts();
       setRows(
         members.filter(
           (m) =>

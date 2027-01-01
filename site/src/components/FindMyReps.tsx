@@ -2,24 +2,19 @@ import { useEffect, useState } from 'preact/hooks';
 import Loader from './Loader';
 import { areaLabel } from '../lib/address';
 import { CITIES, CITY_LIST, numberWord } from '../lib/cities';
-import { accountUrl, followMany, getClient, getSession, hasStoredSession, savePendingFollows } from '../lib/auth';
-import { SUPABASE_ANON_KEY, SUPABASE_URL, hasSupabase } from '../lib/config';
+import { accountUrl, followMany, hasStoredSession, savePendingFollows } from '../lib/auth';
+import { SUPABASE_ANON_KEY, SUPABASE_URL, hasAccounts, hasSupabase } from '../lib/config';
 import { memberRole, partyClass, partyLabel, stateName } from '../lib/format';
 import { deviceArea, forgetArea, rememberArea, type MyArea } from '../lib/my-area';
 import { href, localOfficialHref, memberHref, stateLegislatorHref } from '../lib/paths';
-import { repsFromProfile, type Profile, type Result } from '../lib/reps';
+import { repsFromArea, type Result } from '../lib/reps';
 import FollowButton from './FollowButton';
 import MemberPhoto from './MemberPhoto';
 
 interface Props {
-  /** On the account page: start from the districts saved to the account only, not this device's. */
-  saved?: boolean;
   /** A sentence under the heading before any lookup (the home page says what it's for). */
   intro?: string;
 }
-
-/** Where the representatives on show came from: the account, this device, or a lookup just now. */
-type Origin = 'account' | 'device' | null;
 
 const chamberName = (c: string | null, state: string) =>
   c === 'upper' ? (state === 'NE' ? 'Legislature' : 'State Senate') : c === 'lower' ? 'State House' : 'Legislature';
@@ -27,7 +22,7 @@ const chamberName = (c: string | null, state: string) =>
 /** The city we cover that an address is in (the first in the registry when unknown). */
 const cityName = (city: string | null | undefined) => CITIES[city ?? ''] ?? CITY_LIST[0]!;
 
-/** The districts of a lookup, as kept on the device or in the account: never the street. */
+/** The districts of a lookup, as kept on the device: never the street. */
 const areaOf = (r: Result): MyArea => ({
   label: areaLabel(r.matchedAddress),
   state: r.state,
@@ -38,51 +33,30 @@ const areaOf = (r: Result): MyArea => ({
   council_district: r.councilDistrict ?? null,
 });
 
-export default function FindMyReps({ saved = false, intro }: Props) {
+export default function FindMyReps({ intro }: Props) {
   const [address, setAddress] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [message, setMessage] = useState('');
-  const [signedIn, setSignedIn] = useState(false);
-  const [origin, setOrigin] = useState<Origin>(null);
+  /** The place the representatives on show are for, when it is remembered on this device. */
   const [label, setLabel] = useState<string | null>(null);
   const [status, setStatus] = useState('');
 
   useEffect(() => {
     // Arriving from search with an address (reps/?address=…): fill it in and look it up.
-    const given = saved ? undefined : new URLSearchParams(window.location.search).get('address')?.trim();
+    const given = new URLSearchParams(window.location.search).get('address')?.trim();
     if (given) {
       setAddress(given);
       void lookupAddress(given);
     }
-    (async () => {
-      const session = hasStoredSession() ? await getSession() : null;
-      setSignedIn(Boolean(session));
-      if (given) return;
-      // Start from the saved districts: the account's, else (except on the account page) this device's.
-      if (session) {
-        const client = await getClient();
-        const { data } = await client
-          .from('profiles')
-          .select(
-            'address_label,state,congressional_district,state_upper_district,state_lower_district,city,council_district',
-          )
-          .maybeSingle();
-        if (data?.state) {
-          setOrigin('account');
-          setLabel(data.address_label ?? stateName(data.state));
-          setResult(await repsFromProfile(data as Profile));
-          return;
-        }
-      }
-      const device = saved ? null : deviceArea();
-      if (device) {
-        setOrigin('device');
-        setLabel(device.label ?? stateName(device.state));
-        setResult(await repsFromProfile({ ...device, address_label: device.label }));
-      }
-    })().catch(() => undefined);
-  }, [saved]);
+    if (given) return;
+    const device = deviceArea();
+    if (!device) return;
+    setLabel(device.label ?? stateName(device.state));
+    repsFromArea(device)
+      .then(setResult)
+      .catch(() => undefined);
+  }, []);
 
   function lookup(e: Event) {
     e.preventDefault();
@@ -115,7 +89,7 @@ export default function FindMyReps({ saved = false, intro }: Props) {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'We couldn’t look up that address. Check it and try again.');
       setResult(body as Result);
-      setOrigin(null);
+      setLabel(null);
       setState('idle');
     } catch (err) {
       // A network failure ("Failed to fetch") says nothing useful to a reader.
@@ -137,7 +111,7 @@ export default function FindMyReps({ saved = false, intro }: Props) {
     : [];
 
   async function followAll() {
-    if (!signedIn) {
+    if (!hasStoredSession()) {
       savePendingFollows(targets, window.location.pathname);
       window.location.href = accountUrl(window.location.pathname);
       return;
@@ -150,82 +124,22 @@ export default function FindMyReps({ saved = false, intro }: Props) {
     }
   }
 
-  async function save() {
-    if (!result) return;
-    try {
-      const client = await getClient();
-      const { data } = await client.auth.getSession();
-      if (!data.session) return;
-      const area = areaOf(result);
-      const { error } = await client.from('profiles').upsert({
-        user_id: data.session.user.id,
-        // Only the place (city, state, ZIP) is kept, never the street; the database enforces this too.
-        address_label: area.label,
-        state: area.state,
-        congressional_district: area.congressional_district,
-        state_upper_district: area.state_upper_district,
-        state_lower_district: area.state_lower_district,
-        city: area.city,
-        council_district: area.council_district,
-        updated_at: new Date().toISOString(),
-      });
-      if (error) throw error;
-      setOrigin('account');
-      setLabel(area.label ?? stateName(result.state));
-      setStatus('Saved to your account: your districts and town, not your street address.');
-    } catch {
-      setStatus('Could not save; please try again.');
-    }
-  }
-
   function remember() {
     if (!result) return;
     const area = areaOf(result);
     rememberArea(area);
-    setOrigin('device');
     setLabel(area.label ?? stateName(result.state));
     setStatus('Remembered on this device: your districts and town, not your street address.');
   }
 
-  async function forget() {
-    if (origin === 'device') {
-      forgetArea();
-    } else {
-      try {
-        const client = await getClient();
-        const { data } = await client.auth.getSession();
-        if (!data.session) {
-          setStatus('You’ve been signed out, so your saved address is still there. Sign in again to remove it.');
-          return;
-        }
-        // Clear the address but keep the row: its random Pol.is id keeps discussion votes together.
-        const { error } = await client
-          .from('profiles')
-          .update({
-            address_label: null,
-            state: null,
-            congressional_district: null,
-            state_upper_district: null,
-            state_lower_district: null,
-            city: null,
-            council_district: null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', data.session.user.id);
-        // supabase-js returns database errors rather than throwing them.
-        if (error) throw error;
-      } catch {
-        setStatus('Your saved address could not be removed, and is still saved. Please try again.');
-        return;
-      }
-    }
-    setStatus(origin === 'device' ? 'Forgotten on this device.' : 'Your saved address was removed.');
-    setOrigin(null);
+  function forget() {
+    forgetArea();
+    setStatus('Forgotten on this device.');
     setLabel(null);
     setResult(null);
   }
 
-  const stored = origin !== null && label !== null;
+  const stored = label !== null;
   return (
     <section class="find-reps card" aria-labelledby="reps-h">
       <h2 id="reps-h" class="h-small">
@@ -234,9 +148,9 @@ export default function FindMyReps({ saved = false, intro }: Props) {
       {intro && !stored && !result && <p class="reps-intro">{intro}</p>}
       {stored && (
         <p class="small muted">
-          {origin === 'device' ? 'Remembered on this device' : 'Saved to your account'} for {label}.{' '}
+          Remembered on this device for {label}.{' '}
           <button type="button" class="link-button" onClick={forget}>
-            {origin === 'device' ? 'Forget' : 'Remove'}
+            Forget
           </button>
         </p>
       )}
@@ -277,7 +191,7 @@ export default function FindMyReps({ saved = false, intro }: Props) {
 
       {result && (
         <div aria-live="polite">
-          {origin === null && (
+          {!stored && (
             <p class="small">
               <strong>{result.matchedAddress}</strong>
               {result.congressionalDistrict !== null && result.state && (
@@ -289,21 +203,15 @@ export default function FindMyReps({ saved = false, intro }: Props) {
               )}
             </p>
           )}
-          {origin === null && (
+          {!stored && (
             <div class="reps-keep">
-              {signedIn ? (
-                <button type="button" class="primary" onClick={save}>
-                  Save to my account
-                </button>
-              ) : (
-                <button type="button" class="primary" onClick={remember}>
-                  Remember on this device
-                </button>
-              )}
+              <button type="button" class="primary" onClick={remember}>
+                Remember on this device
+              </button>
               <p class="small muted">
                 Then the home page shows your representatives and how they voted
-                {result.city ? ', and your city' : ''}.
-                {signedIn ? '' : ' Only your districts and town are kept, in this browser.'}
+                {result.city ? ', and your city' : ''}. Only your districts and town are kept, in this browser. We never
+                get them.
               </p>
             </div>
           )}
@@ -364,7 +272,7 @@ export default function FindMyReps({ saved = false, intro }: Props) {
               </ul>
             </>
           )}
-          {hasSupabase && targets.length > 1 && (
+          {hasAccounts && targets.length > 1 && (
             <p class="cluster">
               <button type="button" onClick={followAll}>
                 Follow all {targets.length}

@@ -1,5 +1,6 @@
 import type { D1Database } from '../../data/src/d1.ts';
-import type { Discussion, Saved } from '../../data/src/discussions.ts';
+import { readText } from '../../data/src/client.ts';
+import type { Discussion, Item, Saved } from '../../data/src/discussions.ts';
 
 export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -18,6 +19,10 @@ export interface Env {
     save(input: unknown, create: boolean): Promise<Saved>;
     remove(id: string): Promise<boolean>;
     list(): Promise<(Discussion & { created_at: string })[]>;
+    requested(): Promise<{ target_type: string; target_id: string; requests: number; latest: number }[]>;
+    clearRequests(type: string, id: string, until: number): Promise<number>;
+    /** What at least one account follows, never whose. `add` leaves the rest as it is. */
+    setFollowed(list: Item[], add: boolean): Promise<void>;
   };
   SIGN_IN_LIMITER: RateLimiter;
   SIGN_UP_LIMITER: RateLimiter;
@@ -42,54 +47,15 @@ export async function readBody(request: Request): Promise<Record<string, unknown
   // Anything but JSON could come from a plain form on another site, without a CORS check.
   if (!/^application\/json\b/i.test(request.headers.get('content-type') ?? ''))
     throw new Refusal(415, 'bad_request', 'Send JSON.');
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = request.body?.getReader();
-  while (reader) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BODY) {
-      await reader.cancel();
-      throw new Refusal(413, 'bad_request', 'That request is too large.');
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
+  const text = await readText(request, MAX_BODY);
+  if (text === null) throw new Refusal(413, 'bad_request', 'That request is too large.');
   try {
-    const body: unknown = JSON.parse(new TextDecoder().decode(bytes) || '{}');
+    const body: unknown = JSON.parse(text || '{}');
     if (body && typeof body === 'object' && !Array.isArray(body)) return body as Record<string, unknown>;
   } catch {
     // Not JSON: refused below.
   }
   throw new Refusal(400, 'bad_request', 'Send a JSON object.');
-}
-
-/**
- * What a client is counted under for rate limits: its address, or for IPv6 its /64, the
- * smallest block one home gets. Used in memory for the count and never stored or logged.
- */
-export const clientKey = (request: Request) => addressBlock(request, 4);
-
-/** Wider, for new accounts: a /48, the largest block one customer usually gets. */
-export const networkKey = (request: Request) => addressBlock(request, 3);
-
-function addressBlock(request: Request, groupsKept: number): string {
-  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-  if (!ip.includes(':') || ip.includes('.')) return ip;
-  const [head = '', tail] = ip.toLowerCase().split('::');
-  const left = head ? head.split(':') : [];
-  const right = tail ? tail.split(':') : [];
-  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
-  return groups
-    .slice(0, groupsKept)
-    .map((g) => g.replace(/^0+(?=.)/, ''))
-    .join(':');
 }
 
 export function headers(env: Env): Headers {

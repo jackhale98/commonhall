@@ -1,4 +1,5 @@
 import type { D1Database } from './d1.ts';
+import { QueryError } from './public-read.ts';
 
 /** Discussions as maintainers write them. The checks are the ones Supabase's table made. */
 export interface Discussion {
@@ -17,7 +18,7 @@ export interface Discussion {
 
 export type Saved = { ok: true } | { ok: false; message: string };
 
-const TARGET_TYPES = [
+export const TARGET_TYPES = [
   'bill',
   'state_bill',
   'local_matter',
@@ -97,15 +98,17 @@ export async function saveDiscussion(db: D1Database, input: unknown, create: boo
     ? await db
         .prepare(
           `insert into discussions (title, prompt, jurisdiction, district, target_type, target_id, status,
-                                    residency_required, opens_at, closes_at, updated_at, id, created_at)
-           values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11) on conflict (id) do nothing`,
+                                    residency_required, opens_at, closes_at, updated_at, id, created_at, opened_at)
+           values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11, iif(?7 = 'open', ?11, null)) on conflict (id) do nothing`,
         )
         .bind(...values)
         .run()
     : await db
         .prepare(
-          `update discussions set title = ?, prompt = ?, jurisdiction = ?, district = ?, target_type = ?, target_id = ?,
-                  status = ?, residency_required = ?, opens_at = ?, closes_at = ?, updated_at = ? where id = ?`,
+          `update discussions set title = ?1, prompt = ?2, jurisdiction = ?3, district = ?4, target_type = ?5,
+                  target_id = ?6, status = ?7, residency_required = ?8, opens_at = ?9, closes_at = ?10, updated_at = ?11,
+                  opened_at = coalesce(opened_at, iif(?7 = 'open', ?11, null))
+            where id = ?12`,
         )
         .bind(...values)
         .run();
@@ -128,4 +131,139 @@ export async function allDiscussions(db: D1Database): Promise<(Discussion & { cr
     .prepare(`select ${COLUMNS} from discussions order by created_at desc, id limit 1000`)
     .all<Omit<Discussion, 'residency_required'> & { residency_required: number; created_at: string }>();
   return results.map((r) => ({ ...r, residency_required: r.residency_required === 1 }));
+}
+
+/** Days a request for a discussion is kept, as in Supabase. */
+const KEEP_DAYS = 180;
+/** New requests an hour, everyone together: a brake beside the limit per client. */
+export const MAX_REQUESTS_AN_HOUR = 300;
+const ID = /^[\w.:/-]{1,200}$/;
+const now = () => Math.floor(Date.now() / 1000);
+
+export interface Item {
+  type: string;
+  id: string;
+}
+
+export function item(type: unknown, id: unknown): Item {
+  if (typeof type !== 'string' || !TARGET_TYPES.includes(type) || typeof id !== 'string' || !ID.test(id))
+    throw new QueryError('type and id: something a discussion can be about');
+  return { type, id };
+}
+
+/** An item's newest published discussion, and how many people asked for one. */
+export async function discussionState(db: D1Database, { type, id }: Item) {
+  const [asked, found] = await db.batch([
+    db.prepare('select count(*) as n from discussion_requests where target_type = ? and target_id = ?').bind(type, id),
+    db
+      .prepare(
+        `select id, title, status from published_discussions where target_type = ? and target_id = ?
+          order by status = 'open' desc, created_at desc limit 1`,
+      )
+      .bind(type, id),
+  ]);
+  return { count: (asked!.results[0] as { n: number }).n, discussion: found!.results[0] ?? null };
+}
+
+/** Ask for a discussion of an item, or take that back. The token names the browser for this item only. */
+export async function request(db: D1Database, body: Record<string, unknown>): Promise<'ok' | 'busy'> {
+  const { type, id } = item(body.type, body.id);
+  const token = body.token;
+  if (typeof token !== 'string' || !/^[\w-]{22}$/.test(token)) throw new QueryError('token: 22 random characters');
+  if (body.on !== true) {
+    await db
+      .prepare('delete from discussion_requests where target_type = ? and target_id = ? and token = ?')
+      .bind(type, id, token)
+      .run();
+    return 'ok';
+  }
+  // The brake is part of the statement, so requests at once can't pass it.
+  const { meta } = await db
+    .prepare(
+      `insert into discussion_requests (target_type, target_id, token, asked_at)
+       select ?1, ?2, ?3, ?4 where (select count(*) from discussion_requests where asked_at > ?4 - 3600) < ?5
+       on conflict do update set asked_at = asked_at`,
+    )
+    .bind(type, id, token, now(), MAX_REQUESTS_AN_HOUR)
+    .run();
+  return meta?.changes ? 'ok' : 'busy';
+}
+
+/** What people asked to discuss, most asked first: for the maintainers' page. */
+export async function requested(db: D1Database) {
+  const { results } = await db
+    .prepare(
+      `select target_type, target_id, count(*) as requests, max(asked_at) as latest from discussion_requests
+        group by 1, 2 order by 3 desc, 4 desc limit 200`,
+    )
+    .all<{ target_type: string; target_id: string; requests: number; latest: number }>();
+  return results;
+}
+
+/** Take an item off that list: the requests up to the newest the maintainer saw. */
+export async function clearRequests(db: D1Database, type: unknown, id: unknown, until: unknown): Promise<number> {
+  const target = item(type, id);
+  const { meta } = await db
+    .prepare('delete from discussion_requests where target_type = ? and target_id = ? and asked_at <= ?')
+    .bind(target.type, target.id, Number(until) || 0)
+    .run();
+  return meta?.changes ?? 0;
+}
+
+/** Replace the list of what anyone follows, or (`add`) only add to it. */
+export async function setFollowed(db: D1Database, list: Item[], add = false): Promise<void> {
+  const text = JSON.stringify(list.map((t) => [t.type, t.id]));
+  const insert = db
+    .prepare(
+      `insert into followed_targets (target_type, target_id)
+       select distinct value ->> 0, value ->> 1 from json_each(?) where true on conflict do nothing`,
+    )
+    .bind(text);
+  await db.batch(
+    add
+      ? [insert]
+      : [
+          db
+            .prepare(
+              `delete from followed_targets
+                where (target_type, target_id) not in (select value ->> 0, value ->> 1 from json_each(?))`,
+            )
+            .bind(text),
+          insert,
+        ],
+  );
+}
+
+/** Everything a sync must not delete: followed, discussed (drafts too) or asked about. */
+export async function keptTargets(db: D1Database): Promise<Item[]> {
+  const { results } = await db
+    .prepare(
+      `select target_type as type, target_id as id from followed_targets
+       union select target_type, target_id from discussions where target_id is not null
+       union select target_type, target_id from discussion_requests`,
+    )
+    .all<Item>();
+  return results;
+}
+
+/** Hourly: drop old requests, and say it was done (see /health). */
+export async function cleanUp(db: D1Database): Promise<void> {
+  const at = now();
+  await db.batch([
+    db.prepare('delete from discussion_requests where asked_at <= ?').bind(at - KEEP_DAYS * 86_400),
+    db
+      .prepare(
+        `insert into upkeep (job, finished_at) values ('clean-up', ?)
+         on conflict (job) do update set finished_at = excluded.finished_at`,
+      )
+      .bind(at),
+  ]);
+}
+
+/** Whether the clean-up still runs. */
+export async function cleanUpRuns(db: D1Database): Promise<boolean> {
+  const row = await db
+    .prepare("select finished_at from upkeep where job = 'clean-up'")
+    .first<{ finished_at: number }>();
+  return !!row && now() - row.finished_at < 3 * 3600;
 }

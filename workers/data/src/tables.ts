@@ -69,11 +69,13 @@ const TABLES: Record<string, Table> = {
   local_vote_positions: table('vote_id', 'vote_id official_id', 'vote_id official_id position'),
   zba_appeals: table('boa_apno', 'city boa_apno', 'boa_apno parent_apno address neighborhood zip ward zoning_district appeal_type status description received_date hearing_date decision final_decision_date closed_date deferrals:int city'),
   zba_decision_counts: table('city', 'city neighborhood decision', 'neighborhood decision cases:int city'),
+  feed_events: table('id', 'id', 'id:int target_type target_id kind member_type member_id occurred_at summary payload:json dedupe_key'),
 
   // Written by the Congress ingest (§148), readable here.
   members: table(null, 'bioguide_id', 'bioguide_id name sort_name party party_name state district:int chamber current:bool photo_url website phone office contact_form social:json'),
 
   // Views.
+  published_discussions: table(null, 'id', 'id title prompt jurisdiction district:int target_type target_id status residency_required:bool opens_at closes_at created_at'),
   state_bill_coverage: table(null, 'state', 'state session reported_total:int checked_at loaded:int'),
   state_budget_totals: table(null, 'state fiscal_year cabinet category', 'state fiscal_year:int cabinet category accounts:int enacted:real supplemental:real total_enacted:real available:real spent:real'),
   state_budget_accounts: table(null, 'state fiscal_year account', 'state fiscal_year:int account account_name department cabinet category enacted:real supplemental:real total_enacted:real available:real spent:real fund'),

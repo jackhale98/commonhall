@@ -3,8 +3,8 @@
  * budgets, cities; docs/decisions.md §149) to the data Worker (Cloudflare D1). Triggers note
  * each changed group of rows in private.public_data_queue (migration 091); each run sends
  * whole groups and clears only what it sent, so a crash resends and a change made meanwhile
- * stays queued. Tables not copied yet are queued one at a time, to keep the queue small. No
- * upstream requests.
+ * stays queued. Tables not copied yet are queued one at a time, to keep the queue small. Each
+ * run also fetches what people follow or discuss, which lives there (§150). No upstream requests.
  */
 import { DataWorkerClient } from './data-worker-client.ts';
 import type { Sql } from './db.ts';
@@ -32,6 +32,11 @@ export class PublicDataClient extends DataWorkerClient {
 
   async counts(): Promise<Record<string, number>> {
     return (await this.post<{ counts: Record<string, number> }>('/v1/ingest/public-counts', '{}')).counts;
+  }
+
+  /** What people follow, discuss or asked to discuss. */
+  async kept(): Promise<{ type: string; id: string }[]> {
+    return (await this.post<{ targets: { type: string; id: string }[] }>('/v1/ingest/kept', '{}')).targets;
   }
 }
 
@@ -65,6 +70,22 @@ async function differences(sql: Sql, client: PublicDataClient): Promise<string[]
     .map(({ tab, n }) => `${tab}: ${n} here, ${theirs[tab] ?? 0} in D1`);
 }
 
+/** Replace the list of what the syncs here must not delete (private.kept_items). */
+async function fetchKept(sql: Sql, client: PublicDataClient): Promise<void> {
+  const list = await client.kept();
+  if (!Array.isArray(list)) throw new Error('the data Worker gave no list of what to keep');
+  const [types, ids] = [list.map((t) => t.type), list.map((t) => t.id)];
+  await sql.begin(async (tx) => {
+    await tx`
+      delete from private.kept_targets k
+       where not exists (select 1 from unnest(${types}::text[], ${ids}::text[]) as s (type, id)
+                          where s.type = k.target_type and s.id = k.target_id)`;
+    await tx`
+      insert into private.kept_targets (target_type, target_id)
+      select * from unnest(${types}::text[], ${ids}::text[]) on conflict do nothing`;
+  });
+}
+
 const waiting = async (sql: Sql): Promise<number> =>
   (
     await sql<{ n: number }[]>`
@@ -85,6 +106,9 @@ export async function sendPublicData(
     run.log('no data Worker configured; changes stay queued');
     return cursor;
   }
+
+  // First, so a long queue never delays it.
+  await fetchKept(sql, client);
 
   let sent = 0;
   while (!run.outOfTime()) {

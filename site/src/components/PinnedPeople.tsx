@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { followedIds, hasStoredSession, savedDistricts } from '../lib/auth';
+import { followedIds, savedDistricts } from '../lib/auth';
 import { isMine, type PinScope, type PinnedPerson } from '../lib/pinned';
 import { href } from '../lib/paths';
 import MemberPhoto from './MemberPhoto';
@@ -43,7 +43,7 @@ export default function PinnedPeople({ targetType, people, scope, mineTitle, fol
 
   useEffect(() => {
     // Districts may be remembered on this device without an account; follows need one.
-    Promise.all([savedDistricts(), hasStoredSession() ? followedIds(targetType) : Promise.resolve([])])
+    Promise.all([savedDistricts(), followedIds(targetType).catch(() => [])])
       .then(([d, ids]) => {
         const own = d ? people.filter((p) => isMine(p, scope, d)) : [];
         const ownIds = new Set(own.map((p) => p.id));

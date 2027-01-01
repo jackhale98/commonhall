@@ -1,65 +1,119 @@
 /**
- * Auth helpers. supabase-js is imported lazily: anonymous visitors on public
- * pages never download it. Sessions persist in localStorage under a fixed key so
- * islands can tell whether someone is signed in without loading the library.
+ * The signed-in visitor: a session with the accounts Worker (workers/accounts,
+ * docs/accounts-security.md). The session is a cookie no script can read, so this file keeps
+ * only a note in the browser that there may be one; without it, pages ask nothing.
  */
-import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import { SUPABASE_ANON_KEY, SUPABASE_URL, hasSupabase } from './config';
 import { safeNext as checkNext } from '@civic/congress-client/safe-url';
+import { ACCOUNTS_URL, hasAccounts } from './config';
 import { deviceArea, type MyArea } from './my-area';
 import { href } from './paths';
 
-export const STORAGE_KEY = 'civic-auth';
-const PENDING_KEY = 'civic-pending-follow';
+const SIGNED_IN_KEY = 'commonhall-signed-in';
+const PENDING_KEY = 'commonhall-pending-follow';
+/** What the earlier, emailed sign-in left in the browser: an email address and a token. */
+const OLD_KEYS = ['civic-auth', 'civic-pending-follow', 'civic.request-client'];
 
-let clientPromise: Promise<SupabaseClient> | undefined;
-
-export function getClient(): Promise<SupabaseClient> {
-  if (!hasSupabase) return Promise.reject(new Error('Supabase is not configured for this build.'));
-  clientPromise ??= import('@supabase/supabase-js').then(({ createClient }) =>
-    createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: {
-        storageKey: STORAGE_KEY,
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        // Implicit flow: a magic link opened on another device or browser still signs in.
-        flowType: 'implicit',
-      },
-    }),
-  );
-  return clientPromise;
-}
-
-function safeStorage(): Storage | null {
+function storage(kind: 'localStorage' | 'sessionStorage' = 'localStorage'): Storage | null {
   try {
-    return window.localStorage;
+    return typeof window === 'undefined' ? null : window[kind];
   } catch {
     return null;
   }
 }
 
-/** True if a session might exist (cheap check, no network, no library). */
+/** True if a session might exist (cheap check, no network). */
 export function hasStoredSession(): boolean {
-  if (typeof window === 'undefined') return false;
-  if (/access_token=|error_description=/.test(window.location.hash)) return true;
-  return Boolean(safeStorage()?.getItem(STORAGE_KEY));
+  return hasAccounts && storage()?.getItem(SIGNED_IN_KEY) === '1';
 }
 
-export async function getSession(): Promise<Session | null> {
-  if (!hasStoredSession()) return null;
-  const client = await getClient();
-  const { data } = await client.auth.getSession();
-  return data.session;
+/** Remove what the emailed sign-in kept here. Called once per page (NavStatus). */
+export function forgetOldSession(): void {
+  for (const key of OLD_KEYS) storage()?.removeItem(key);
 }
 
-export function accountUrl(next?: string): string {
-  return next ? `${href('account/')}?next=${encodeURIComponent(next)}` : href('account/');
+/** Refused by the accounts Worker. `code` is for the page to act on, `message` for the reader. */
+export class AccountError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AccountError';
+  }
+}
+
+/** Ask the accounts Worker. With a body it is a POST. */
+export async function call<T = Record<string, never>>(path: string, body?: object): Promise<T> {
+  const response = await fetch(`${ACCOUNTS_URL.replace(/\/$/, '')}/v1/${path}`, {
+    method: body ? 'POST' : 'GET',
+    credentials: 'include',
+    ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  const answer = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+  if (response.ok) return answer as T;
+  if (answer.error === 'signed_out') markSignedOut();
+  throw new AccountError(
+    response.status,
+    answer.error ?? 'failed',
+    answer.message ?? 'Something went wrong. Please try again.',
+  );
 }
 
 export interface PendingTarget {
   targetType: string;
   targetId: string;
+}
+
+/** Everything the accounts Worker holds about the visitor. */
+export interface Account {
+  id: string;
+  maintainer: boolean;
+  /** A passkey was used in the last few minutes. */
+  trusted: boolean;
+  /** Got back in with the recovery code and hasn't added a passkey yet. */
+  recovering: boolean;
+  passkeys: { id: string; addedOn: string }[];
+  follows: { type: string; id: string }[];
+}
+
+let current: Promise<Account | null> | undefined;
+
+/** The signed-in account, asked for once per page; null when signed out. */
+export function account(): Promise<Account | null> {
+  if (!hasStoredSession()) return Promise.resolve(null);
+  current ??= call<Account>('account').catch((error: unknown) => {
+    // A failed load isn't kept, so trying again asks again.
+    current = undefined;
+    if (error instanceof AccountError && error.code === 'signed_out') return null;
+    throw error;
+  });
+  return current;
+}
+
+/** Ask again next time: something about the account changed. */
+export function accountChanged(): void {
+  current = undefined;
+}
+
+export function markSignedIn(): void {
+  storage()?.setItem(SIGNED_IN_KEY, '1');
+  accountChanged();
+}
+
+export function markSignedOut(): void {
+  storage()?.removeItem(SIGNED_IN_KEY);
+  // What this tab kept for the account (the admin link, the unread count).
+  for (const key of SESSION_KEYS) storage('sessionStorage')?.removeItem(key);
+  accountChanged();
+}
+
+export const ADMIN_KEY = 'commonhall-admin';
+export const UNREAD_KEY = 'commonhall-unread';
+const SESSION_KEYS = [ADMIN_KEY, UNREAD_KEY];
+
+export function accountUrl(next?: string): string {
+  return next ? `${href('account/')}?next=${encodeURIComponent(next)}` : href('account/');
 }
 
 export interface PendingFollow {
@@ -68,12 +122,9 @@ export interface PendingFollow {
   at: number;
 }
 
-/**
- * Remember follows the user asked for while signed out. localStorage rather than
- * sessionStorage: the magic link usually opens in a new tab. Expires after an hour.
- */
+/** Remember follows the visitor asked for while signed out, in this tab, for an hour. */
 export function savePendingFollows(targets: PendingTarget[], returnTo: string) {
-  safeStorage()?.setItem(PENDING_KEY, JSON.stringify({ targets, returnTo, at: Date.now() }));
+  storage('sessionStorage')?.setItem(PENDING_KEY, JSON.stringify({ targets, returnTo, at: Date.now() }));
 }
 
 export function savePendingFollow(targetType: string, targetId: string, returnTo: string) {
@@ -81,9 +132,9 @@ export function savePendingFollow(targetType: string, targetId: string, returnTo
 }
 
 export function takePendingFollow(): PendingFollow | null {
-  const storage = safeStorage();
-  const raw = storage?.getItem(PENDING_KEY);
-  storage?.removeItem(PENDING_KEY);
+  const store = storage('sessionStorage');
+  const raw = store?.getItem(PENDING_KEY);
+  store?.removeItem(PENDING_KEY);
   if (!raw) return null;
   try {
     const value = JSON.parse(raw) as PendingFollow;
@@ -93,24 +144,25 @@ export function takePendingFollow(): PendingFollow | null {
   }
 }
 
-/** Only allow same-site relative paths as post-login destinations. */
 /** A same-site path to return to after signing in, or null (no open redirects: `/\\evil.com` is refused). */
 export function safeNext(next: string | null): string | null {
   return checkNext(next, window.location.origin);
 }
 
+/** Change the follows on the account as loaded, so every Follow button on the page agrees. */
+async function changeFollows(change: (follows: Account['follows']) => Account['follows']) {
+  const loaded = await current?.catch(() => null);
+  if (loaded) loaded.follows = change(loaded.follows);
+  storage('sessionStorage')?.removeItem(UNREAD_KEY);
+}
+
+const same = (a: { type: string; id: string }, b: { type: string; id: string }) => a.type === b.type && a.id === b.id;
+
 export async function followMany(targets: PendingTarget[]): Promise<void> {
-  if (targets.length === 0) return;
-  const client = await getClient();
-  const { data } = await client.auth.getSession();
-  const session = data.session;
-  if (!session) throw new Error('Not signed in');
-  const { error } = await client.from('follows').upsert(
-    targets.map((t) => ({ user_id: session.user.id, target_type: t.targetType, target_id: t.targetId })),
-    { ignoreDuplicates: true },
-  );
-  if (error) throw error;
-  for (const t of targets) void followCache?.then((set) => set.add(key(t.targetType, t.targetId)));
+  const list = targets.map((t) => ({ type: t.targetType, id: t.targetId }));
+  // The Worker takes 100 at a time.
+  for (let i = 0; i < list.length; i += 100) await call('follows', { targets: list.slice(i, i + 100) });
+  await changeFollows((have) => [...have, ...list.filter((t) => !have.some((h) => same(h, t)))]);
 }
 
 export function follow(targetType: string, targetId: string): Promise<void> {
@@ -118,32 +170,20 @@ export function follow(targetType: string, targetId: string): Promise<void> {
 }
 
 export async function unfollow(targetType: string, targetId: string): Promise<void> {
-  const client = await getClient();
-  const { error } = await client.from('follows').delete().match({ target_type: targetType, target_id: targetId });
-  if (error) throw error;
-  void followCache?.then((set) => set.delete(key(targetType, targetId)));
+  const target = { type: targetType, id: targetId };
+  await call('follows/remove', { targets: [target] });
+  await changeFollows((have) => have.filter((h) => !same(h, target)));
 }
 
-const key = (type: string, id: string) => `${type}:${id}`;
-let followCache: Promise<Set<string>> | undefined;
-
-/** All of the user's follows, loaded once per page and shared by every Follow button. */
-function followSet(): Promise<Set<string>> {
-  followCache ??= (async () => {
-    const client = await getClient();
-    const { data, error } = await client.from('follows').select('target_type,target_id').limit(1000);
-    if (error) throw error;
-    return new Set((data ?? []).map((f) => key(f.target_type, f.target_id)));
-  })();
-  // A failed load isn't kept, so trying again asks again.
-  followCache.catch(() => (followCache = undefined));
-  return followCache;
-}
-
-/** The ids the user follows of one kind ("bill", "state_legislator", …). */
+/** The ids the visitor follows of one kind ("bill", "state_legislator", …); none when signed out. */
 export async function followedIds(targetType: string): Promise<string[]> {
-  const prefix = `${targetType}:`;
-  return [...(await followSet())].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+  return ((await account())?.follows ?? []).filter((f) => f.type === targetType).map((f) => f.id);
+}
+
+/** Whether the visitor follows it; null when signed out. */
+export async function isFollowing(targetType: string, targetId: string): Promise<boolean | null> {
+  const who = await account();
+  return who ? who.follows.some((f) => same(f, { type: targetType, id: targetId })) : null;
 }
 
 export interface SavedDistricts {
@@ -155,100 +195,19 @@ export interface SavedDistricts {
   council_district: number | null;
 }
 
-let districtsCache: Promise<MyArea | null> | undefined;
+/** The visitor's districts and town, remembered on this device (lib/my-area.ts), or null. */
+export const savedDistricts = (): MyArea | null => deviceArea();
 
-/**
- * The visitor's districts and town, loaded once per page: those saved to their account
- * (Find my reps), else those remembered on this device (lib/my-area.ts); null when neither.
- */
-export function savedDistricts(): Promise<MyArea | null> {
-  districtsCache ??= (async () => {
-    if (!hasStoredSession()) return deviceArea();
-    const client = await getClient();
-    const { data } = await client.auth.getSession();
-    if (!data.session) return deviceArea();
-    const { data: row } = await client
-      .from('profiles')
-      .select(
-        'address_label,state,congressional_district,state_upper_district,state_lower_district,city,council_district',
-      )
-      .eq('user_id', data.session.user.id)
-      .maybeSingle();
-    if (!row?.state) return deviceArea();
-    const { address_label, ...districts } = row as SavedDistricts & { address_label: string | null };
-    return { ...districts, label: address_label };
-  })().catch(() => deviceArea());
-  return districtsCache;
-}
-
-export async function isFollowing(targetType: string, targetId: string): Promise<boolean> {
-  return (await followSet()).has(key(targetType, targetId));
-}
-
-export interface PolisProfile {
-  /** Random per-user id; the only identifier ever sent to Pol.is. */
-  xid: string;
-  state: string | null;
-  city: string | null;
-  councilDistrict: number | null;
-}
-
-/** The signed-in user's Pol.is id and saved residency (creating an empty profile if needed). */
-export async function polisProfile(): Promise<PolisProfile | null> {
+/** The visitor's id on Pol.is in one discussion, unlike theirs in any other; null when signed out. */
+export async function polisId(discussion: string): Promise<string | null> {
   if (!hasStoredSession()) return null;
-  const client = await getClient();
-  const { data } = await client.auth.getSession();
-  if (!data.session) return null;
-  const read = () =>
-    client
-      .from('profiles')
-      .select('polis_xid,state,city,council_district')
-      .eq('user_id', data.session!.user.id)
-      .maybeSingle();
-  let { data: row, error } = await read();
-  if (error) throw error;
-  if (!row) {
-    const inserted = await client
-      .from('profiles')
-      .upsert({ user_id: data.session.user.id }, { ignoreDuplicates: true });
-    if (inserted.error) throw inserted.error;
-    ({ data: row, error } = await read());
-    if (error || !row) throw error ?? new Error('Profile not found');
+  try {
+    return (await call<{ id: string }>('polis-id', { discussion })).id;
+  } catch (error) {
+    if (error instanceof AccountError && error.code === 'signed_out') return null;
+    throw error;
   }
-  return { xid: row.polis_xid, state: row.state, city: row.city, councilDistrict: row.council_district };
 }
 
-/** Has the signed-in user asked for a discussion on this item? */
-export async function hasRequestedDiscussion(targetType: string, targetId: string): Promise<boolean> {
-  const client = await getClient();
-  const { data, error } = await client
-    .from('discussion_requests')
-    .select('target_id')
-    .match({ target_type: targetType, target_id: targetId })
-    .maybeSingle();
-  if (error) throw error;
-  return Boolean(data);
-}
-
-export async function setDiscussionRequest(targetType: string, targetId: string, on: boolean): Promise<void> {
-  const client = await getClient();
-  const { data } = await client.auth.getSession();
-  if (!data.session) throw new Error('Not signed in');
-  const { error } = on
-    ? await client
-        .from('discussion_requests')
-        .upsert(
-          { user_id: data.session.user.id, target_type: targetType, target_id: targetId },
-          { ignoreDuplicates: true },
-        )
-    : await client.from('discussion_requests').delete().match({ target_type: targetType, target_id: targetId });
-  if (error) throw error;
-}
-
-/** Is the signed-in user a maintainer who can manage discussions? */
-export async function isAdmin(): Promise<boolean> {
-  const client = await getClient();
-  const { data, error } = await client.rpc('is_admin');
-  if (error) throw error;
-  return data === true;
-}
+/** Another page could show this one in a frame and trick someone into pressing its buttons. */
+export const isFramed = (): boolean => window.top !== window.self;

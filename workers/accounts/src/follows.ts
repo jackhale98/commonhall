@@ -1,5 +1,5 @@
 import type { D1Database } from '../../data/src/d1.ts';
-import { Refusal } from './http.ts';
+import { Refusal, type Env } from './http.ts';
 
 export const FOLLOW_TYPES = [
   'bill',
@@ -67,4 +67,15 @@ export async function unfollow(db: D1Database, accountId: string, list: Target[]
         .bind(accountId, t.type, t.id),
     ),
   );
+}
+
+/**
+ * Tell the data Worker what anyone follows, as one list with nobody's name on it, so the syncs
+ * don't delete it (CLAUDE.md rule 5). Discussions aren't synced.
+ */
+export async function shareFollowed(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    "select distinct target_type as type, target_id as id from follows where target_type <> 'discussion'",
+  ).all<Target>();
+  await env.DISCUSSIONS.setFollowed(results, false);
 }

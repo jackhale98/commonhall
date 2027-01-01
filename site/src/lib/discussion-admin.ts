@@ -185,12 +185,3 @@ export async function findStateBill(page: StateBillPage): Promise<Target | null>
   );
   return row ? { type: 'state_bill', id: row.id } : null;
 }
-
-/** A saving error in plain words. The database's own message helps nobody. */
-export function saveProblem(error: { code?: string; message?: string }): string {
-  if (error.code === '23505') return 'That page address is taken by another discussion. Choose a different one.';
-  if (error.code === '42501') return 'You’re no longer signed in as a maintainer. Sign in again, then save.';
-  if (error.code === '23514')
-    return 'Something in the form isn’t allowed: check the page address, the dates and the council district.';
-  return `That didn’t save. ${error.message ? `The database said: ${error.message}` : 'Check your connection and try again.'}`;
-}

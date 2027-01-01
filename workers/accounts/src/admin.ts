@@ -12,15 +12,16 @@ function requireMaintainer(session: Session): void {
 
 export async function listDiscussions(env: Env, session: Session) {
   requireMaintainer(session);
-  const [discussions, { results }] = await Promise.all([
+  const [discussions, requests, { results }] = await Promise.all([
     env.DISCUSSIONS.list(),
+    env.DISCUSSIONS.requested(),
     env.DB.prepare(
       "select target_id, count(*) as n from follows where target_type = 'discussion' group by target_id",
     ).all<{ target_id: string; n: number }>(),
   ]);
   // How many follow each, never who, so a maintainer knows before deleting one.
   const followers = new Map(results.map((r) => [r.target_id, r.n]));
-  return { discussions: discussions.map((d) => ({ ...d, followers: followers.get(d.id) ?? 0 })) };
+  return { discussions: discussions.map((d) => ({ ...d, followers: followers.get(d.id) ?? 0 })), requests };
 }
 
 /** Written first: if the log can't be written, nothing changes. So it has refused saves too. */
@@ -54,5 +55,16 @@ export async function deleteDiscussion(env: Env, session: Session, body: Record<
   // Even if it was already gone, so a delete that stopped halfway can be finished by trying again.
   await env.DB.prepare("delete from follows where target_type = 'discussion' and target_id = ?").bind(id).run();
   if (!removed) throw new Refusal(400, 'bad_request', 'That discussion doesn’t exist.');
+  return {};
+}
+
+/** Take an item off the list of what people asked to discuss. Nothing public changes, so no passkey again. */
+export async function clearRequests(env: Env, session: Session, body: Record<string, unknown>) {
+  requireMaintainer(session);
+  const { type, id, until } = body;
+  if (typeof type !== 'string' || typeof id !== 'string' || !Number.isInteger(until))
+    throw new Refusal(400, 'bad_request', 'Which request?');
+  const removed = await env.DISCUSSIONS.clearRequests(type, id, until as number);
+  if (!removed) throw new Refusal(400, 'bad_request', 'Nobody is asking for that any more.');
   return {};
 }

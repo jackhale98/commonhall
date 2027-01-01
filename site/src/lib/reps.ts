@@ -3,6 +3,7 @@
  * no upstream calls): Find my reps for saved districts, and the home page.
  */
 import type { SavedDistricts } from './auth';
+import type { MyArea } from './my-area';
 import { select } from './rest';
 
 export interface FederalRep {
@@ -47,11 +48,6 @@ export interface Result {
   stateLegislators: StateRep[];
 }
 
-export interface Profile extends SavedDistricts {
-  /** "Boston, MA 02201": the place only, never the street. */
-  address_label: string | null;
-}
-
 /** The two senators and the House member for saved districts, senators first. */
 export async function federalReps(d: Pick<SavedDistricts, 'state' | 'congressional_district'>): Promise<FederalRep[]> {
   if (!d.state) return [];
@@ -74,7 +70,7 @@ export async function federalReps(d: Pick<SavedDistricts, 'state' | 'congression
 export const councilors = <T extends Pick<LocalRep, 'district' | 'seat'>>(all: T[], district: number): T[] =>
   district === 0 ? all : all.filter((o) => o.district === district || o.seat === 'At-Large');
 
-export async function repsFromProfile(p: Profile): Promise<Result | null> {
+export async function repsFromArea(p: MyArea): Promise<Result | null> {
   if (!p.state) return null;
   const [federal, upper, lower, local] = await Promise.all([
     federalReps(p),
@@ -106,7 +102,7 @@ export async function repsFromProfile(p: Profile): Promise<Result | null> {
       : Promise.resolve([]),
   ]);
   return {
-    matchedAddress: p.address_label ?? '',
+    matchedAddress: p.label ?? '',
     state: p.state,
     congressionalDistrict: p.congressional_district,
     stateUpper: p.state_upper_district,

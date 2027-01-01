@@ -1,98 +1,139 @@
 /**
- * Passkeys beside the email link (docs/decisions.md §127): a passkey is added to an
- * account after an email sign-in and then signs in with Face ID, Touch ID, Windows
- * Hello or a phone. The email link stays the way to create an account and to get back
- * in without a passkey. Supabase Auth does the WebAuthn ceremonies.
+ * Passkeys in the browser (docs/decisions.md §143): the accounts Worker makes each prompt and
+ * checks the answer; this asks the device. Values travel as base64url text.
  */
-
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from './config';
-
-let enabled: Promise<boolean> | undefined;
-
-/**
- * Whether the project has passkeys switched on (Supabase Auth's public settings), asked
- * once per page. They are switched on in the dashboard, so until then the site shows
- * no passkey buttons rather than ones that fail.
- */
-export function passkeysEnabled(): Promise<boolean> {
-  enabled ??= fetch(`${SUPABASE_URL.replace(/\/$/, '')}/auth/v1/settings`, { headers: { apikey: SUPABASE_ANON_KEY } })
-    .then((r) => (r.ok ? (r.json() as Promise<{ passkeys_enabled?: boolean }>) : null))
-    .then((settings) => settings?.passkeys_enabled === true)
-    .catch(() => false);
-  return enabled;
-}
+import { AccountError, accountChanged, call, markSignedIn } from './auth';
+import { toBytes, toText } from './base64url';
 
 /** Whether this browser can use passkeys at all. */
 export function passkeysSupported(): boolean {
   return typeof window !== 'undefined' && typeof window.PublicKeyCredential === 'function';
 }
 
-/** Whether the browser can offer passkeys in the email field's autofill (WebAuthn Conditional UI). */
-export async function autofillSupported(): Promise<boolean> {
-  if (!passkeysSupported() || !(await passkeysEnabled())) return false;
-  const check = (window.PublicKeyCredential as unknown as { isConditionalMediationAvailable?: () => Promise<boolean> })
-    .isConditionalMediationAvailable;
+interface Described {
+  id: string;
+  type: 'public-key';
+  transports?: AuthenticatorTransport[];
+}
+interface CreateOptions extends Omit<PublicKeyCredentialCreationOptions, 'challenge' | 'user' | 'excludeCredentials'> {
+  challenge: string;
+  user: { id: string; name: string; displayName: string };
+  excludeCredentials?: Described[];
+}
+interface GetOptions extends Omit<PublicKeyCredentialRequestOptions, 'challenge' | 'allowCredentials'> {
+  challenge: string;
+}
+
+async function create(options: CreateOptions) {
+  const made = (await navigator.credentials.create({
+    publicKey: {
+      ...options,
+      challenge: toBytes(options.challenge),
+      user: { ...options.user, id: toBytes(options.user.id) },
+      excludeCredentials: options.excludeCredentials?.map((c) => ({ ...c, id: toBytes(c.id) })),
+    },
+  })) as PublicKeyCredential;
+  const response = made.response as AuthenticatorAttestationResponse;
+  return {
+    id: made.id,
+    rawId: made.id,
+    type: made.type,
+    clientExtensionResults: made.getClientExtensionResults(),
+    response: {
+      clientDataJSON: toText(response.clientDataJSON),
+      attestationObject: toText(response.attestationObject),
+    },
+  };
+}
+
+async function get(options: GetOptions) {
+  const used = (await navigator.credentials.get({
+    publicKey: { ...options, challenge: toBytes(options.challenge), allowCredentials: [] },
+  })) as PublicKeyCredential;
+  const response = used.response as AuthenticatorAssertionResponse;
+  return {
+    id: used.id,
+    rawId: used.id,
+    type: used.type,
+    clientExtensionResults: used.getClientExtensionResults(),
+    response: {
+      clientDataJSON: toText(response.clientDataJSON),
+      authenticatorData: toText(response.authenticatorData),
+      signature: toText(response.signature),
+      ...(response.userHandle && { userHandle: toText(response.userHandle) }),
+    },
+  };
+}
+
+/** Make an account with a new passkey. Returns the recovery code, shown only now. */
+export async function signUp(): Promise<string> {
+  const response = await create(await call<CreateOptions>('sign-up/options', {}));
+  const { recoveryCode } = await call<{ recoveryCode: string }>('sign-up', { response });
+  markSignedIn();
+  return recoveryCode;
+}
+
+/** Sign in. With `confirm`, only prove it is still the person signed in. */
+export async function signIn(confirm = false): Promise<void> {
+  const response = await get(await call<GetOptions>('sign-in/options', {}));
   try {
-    return typeof check === 'function' ? await check() : false;
-  } catch {
-    return false;
+    await call('sign-in', { response, ...(confirm && { confirm }) });
+  } catch (error) {
+    if (error instanceof AccountError && error.code === 'unknown_passkey') void dropPasskey(response.id);
+    throw error;
   }
+  markSignedIn();
 }
 
-/**
- * Every code and name on the error and its causes: the library wraps the browser's
- * DOMException ("NotAllowedError" when the prompt is closed) as
- * ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY with the original as its cause.
- */
-function codeOf(error: unknown, depth = 0): string {
-  if (!error || typeof error !== 'object' || depth > 3) return '';
-  const e = error as { code?: unknown; name?: unknown; error_code?: unknown; cause?: unknown };
-  const own = [e.code, e.error_code, e.name].filter((v): v is string => typeof v === 'string' && v !== '');
-  return [...own, codeOf(e.cause, depth + 1)].filter(Boolean).join(' ');
+/** Add a passkey. After a recovery it returns the new recovery code. */
+export async function addPasskey(): Promise<string | null> {
+  return confirmed(async () => {
+    const response = await create(await call<CreateOptions>('passkeys/options', {}));
+    const { recoveryCode } = await call<{ recoveryCode?: string }>('passkeys', { response });
+    accountChanged();
+    return recoveryCode ?? null;
+  });
 }
 
-/** The person closed the prompt, or another ceremony replaced this one: nothing to say. */
-export function isCancel(error: unknown): boolean {
-  return /NotAllowedError|AbortError|ERROR_CEREMONY_ABORTED/.test(codeOf(error));
+/** Get back in with the recovery code. */
+export async function recover(code: string): Promise<void> {
+  await call('recover', { code });
+  markSignedIn();
 }
 
-/** The challenge timed out while the autofill prompt waited: start again quietly. */
-export function isExpired(error: unknown): boolean {
-  return /webauthn_challenge_expired/.test(codeOf(error));
+/** Do something that needs a passkey used in the last few minutes, asking for one if it's been longer. */
+export async function confirmed<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (!(error instanceof AccountError) || error.code !== 'confirm') throw error;
+  }
+  await signIn(true);
+  return action();
 }
 
-/**
- * Whether an autofill sign-in failed after someone chose a passkey (the server
- * rejected it), rather than in the background (offline, blocked, nothing chosen):
- * only the first is worth a message.
- */
-export function isRejected(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === 'number' && status >= 400 && status < 500;
+/** Tell the device that a passkey no longer opens anything, where the browser can, so it stops offering it. */
+export async function dropPasskey(credentialId: string): Promise<void> {
+  const api = window.PublicKeyCredential as unknown as {
+    signalUnknownCredential?: (options: { rpId: string; credentialId: string }) => Promise<void>;
+  };
+  await api?.signalUnknownCredential?.({ rpId: window.location.hostname, credentialId })?.catch(() => undefined);
 }
 
-/** What to tell someone when a passkey step fails. */
-export function passkeyMessage(error: unknown, action: 'sign-in' | 'add'): string {
-  const code = codeOf(error);
-  if (/passkey_disabled/.test(code)) return 'Passkeys aren’t available here yet. Use the email link.';
-  if (/InvalidStateError|ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED/.test(code))
-    return 'This device already has a passkey for your account.';
-  if (/SecurityError|ERROR_INVALID_DOMAIN|ERROR_INVALID_RP_ID/.test(code))
-    return 'This browser won’t use passkeys on this page.';
-  if (action === 'sign-in')
-    return 'That passkey didn’t sign you in. If you haven’t added one yet, use the email link, then add a passkey in your account.';
-  return 'The passkey couldn’t be added. Please try again.';
-}
+const nameOf = (error: unknown) => (error as { name?: unknown } | null)?.name;
 
-/** A name for a new passkey from the kind of device ("iPhone", "Mac", "Windows"), so the list tells them apart. */
-export function deviceName(userAgent: string): string | null {
-  const ua = userAgent.toLowerCase();
-  if (ua.includes('iphone')) return 'iPhone';
-  if (ua.includes('ipad')) return 'iPad';
-  if (ua.includes('android')) return 'Android';
-  if (ua.includes('cros')) return 'Chromebook';
-  if (ua.includes('mac os') || ua.includes('macintosh')) return 'Mac';
-  if (ua.includes('windows')) return 'Windows';
-  if (ua.includes('linux')) return 'Linux';
-  return null;
+/** The person closed the prompt: nothing to say. */
+export const isCancel = (error: unknown): boolean =>
+  nameOf(error) === 'NotAllowedError' || nameOf(error) === 'AbortError';
+
+/** What to tell someone when a step fails. */
+export function accountMessage(error: unknown): string {
+  // Written for the reader by the Worker.
+  if (error instanceof AccountError) return error.message;
+  if (nameOf(error) === 'InvalidStateError') return 'This device already has a passkey for your account.';
+  if (nameOf(error) === 'SecurityError') return 'This browser won’t use passkeys on this page.';
+  if (nameOf(error) === 'NotSupportedError' || nameOf(error) === 'ConstraintError')
+    return 'This device can’t make the kind of passkey we need: one that checks it’s you with a fingerprint, face or PIN.';
+  if (error instanceof TypeError) return 'We couldn’t reach the sign-in service. Check your connection and try again.';
+  return 'Something went wrong. Please try again.';
 }

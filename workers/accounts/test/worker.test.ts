@@ -1,7 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { allDiscussions, removeDiscussion, saveDiscussion } from '../../data/src/discussions.ts';
+import { clientKey, networkKey } from '../../data/src/client.ts';
+import {
+  allDiscussions,
+  clearRequests,
+  removeDiscussion,
+  request as ask,
+  requested,
+  saveDiscussion,
+  setFollowed,
+} from '../../data/src/discussions.ts';
 import { testDb } from '../../data/test/sqlite.ts';
-import { clientKey, networkKey, type Env } from '../src/http.ts';
+import type { Env } from '../src/http.ts';
 import worker from '../src/index.ts';
 import { recoveryCode, recoveryHash } from '../src/crypto.ts';
 import { Authenticator, type Claims } from './authenticator.ts';
@@ -27,6 +36,9 @@ beforeEach(() => {
       save: (input, create) => saveDiscussion(data, input, create),
       remove: (id) => removeDiscussion(data, id),
       list: () => allDiscussions(data),
+      requested: () => requested(data),
+      clearRequests: (type, id, until) => clearRequests(data, type, id, until),
+      setFollowed: (list, add) => setFollowed(data, list, add),
     },
   };
 });
@@ -540,6 +552,65 @@ describe('maintainers', () => {
   });
 });
 
+describe('the data Worker', () => {
+  const followed = () => data.raw.prepare('select target_type, target_id from followed_targets order by 1, 2').all();
+
+  it('hears what anyone follows, never who, so the syncs keep it', async () => {
+    const [a, b] = [new Browser(), new Browser()];
+    await a.signUp();
+    await b.signUp();
+    const bill = { type: 'bill', id: '119-hr-1' };
+    const matter = { type: 'local_matter', id: 'ma-boston-1' };
+    await a.call('POST /v1/follows', { targets: [bill, { type: 'discussion', id: 'rent-boston' }] });
+    await b.call('POST /v1/follows', { targets: [bill, matter] });
+    // At once, and without the discussion.
+    expect(followed()).toEqual([
+      { target_type: 'bill', target_id: '119-hr-1' },
+      { target_type: 'local_matter', target_id: 'ma-boston-1' },
+    ]);
+    // Still followed by one of them: kept. Followed by nobody: gone with the hourly list.
+    await b.call('POST /v1/follows/remove', { targets: [bill, matter] });
+    await worker.scheduled(null, env);
+    expect(followed()).toEqual([{ target_type: 'bill', target_id: '119-hr-1' }]);
+  });
+
+  it('being down doesn’t stop a follow or the clean-up, but /health says so', async () => {
+    const b = new Browser();
+    await b.signUp();
+    env.DISCUSSIONS.setFollowed = async () => {
+      throw new Error('down');
+    };
+    await b.call('POST /v1/follows', { targets: [{ type: 'bill', id: '119-hr-1' }] });
+    expect(b.last.status).toBe(200);
+    later(31 * 86_400);
+    await expect(worker.scheduled(null, env)).rejects.toThrow('down');
+    expect(count('sessions')).toBe(0);
+    await b.call('GET /health');
+    expect(b.last.status).toBe(503);
+  });
+
+  it('gives maintainers what people asked to discuss, and takes an item off the list', async () => {
+    const b = new Browser();
+    await b.signUp();
+    const token = 'a'.repeat(22);
+    await ask(data, { type: 'bill', id: '119-hr-1', token, on: true });
+    expect((await b.call('GET /v1/admin/discussions')).error).toBe('not_maintainer');
+    expect((await b.call('POST /v1/admin/requests/clear', { type: 'bill', id: '119-hr-1', until: 9e9 })).error).toBe(
+      'not_maintainer',
+    );
+    db.raw.exec('update accounts set maintainer = 1');
+    const { requests } = await b.call('GET /v1/admin/discussions');
+    expect(requests).toMatchObject([{ target_type: 'bill', target_id: '119-hr-1', requests: 1 }]);
+    const until = requests[0].latest;
+    await b.call('POST /v1/admin/requests/clear', { type: 'bill', id: '119-hr-1', until });
+    expect(b.last.status).toBe(200);
+    expect((await b.call('GET /v1/admin/discussions')).requests).toEqual([]);
+    expect((await b.call('POST /v1/admin/requests/clear', { type: 'bill', id: '119-hr-1', until })).error).toBe(
+      'bad_request',
+    );
+  });
+});
+
 describe('the edges', () => {
   it('act only for the site’s own pages', async () => {
     const b = new Browser();
@@ -629,9 +700,9 @@ describe('the edges', () => {
     const b = new Browser();
     await b.signUp();
     await b.call('POST /v1/sign-in/options');
+    later(31 * 86_400);
     await b.call('GET /health');
     expect(b.last.status).toBe(503);
-    later(31 * 86_400);
     await worker.scheduled(null, env);
     expect([count('sessions'), count('challenges'), count('accounts')]).toEqual([0, 0, 1]);
     await b.call('GET /health');

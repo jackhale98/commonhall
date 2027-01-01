@@ -6,15 +6,13 @@ import type { AnySql } from './db.ts';
 
 /**
  * The ids of one target type that someone follows, that have a discussion, or that
- * someone asked to discuss (signed in or not). With `ids`, only those among them.
+ * someone asked to discuss, in Cloudflare or here (private.kept_items, migration 093). With
+ * `ids`, only those among them.
  */
 export async function keptTargets(sql: AnySql, targetType: string, ids?: string[]): Promise<Set<string>> {
   if (ids && ids.length === 0) return new Set();
-  const only = (column: string) => (ids ? sql`and ${sql(column)} = any(${ids}::text[])` : sql``);
   const rows = await sql<{ id: string }[]>`
-    select target_id as id from public.follows where target_type = ${targetType} ${only('target_id')}
-    union select target_id from public.discussions where target_type = ${targetType} ${only('target_id')}
-    union select target_id from public.discussion_requests where target_type = ${targetType} ${only('target_id')}
-    union select target_id from public.discussion_requests_anon where target_type = ${targetType} ${only('target_id')}`;
+    select distinct target_id as id from private.kept_items
+     where target_type = ${targetType} ${ids ? sql`and target_id = any(${ids}::text[])` : sql``}`;
   return new Set(rows.map((r) => r.id));
 }

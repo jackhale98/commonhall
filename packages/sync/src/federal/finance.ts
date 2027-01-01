@@ -197,7 +197,7 @@ async function dueMembers(sql: Sql, limit: number) {
      where m.current and m.fec_candidate_id is not null and m.next_election is not null
        and (f.fetched_at is null or f.fetched_at < now() - make_interval(days => ${FINANCE_MAX_AGE_DAYS}))
      order by (f.fetched_at is null) desc,
-              exists (select 1 from public.follows x where x.target_type = 'member' and x.target_id = m.bioguide_id) desc,
+              exists (select 1 from private.kept_items x where x.target_type = 'member' and x.target_id = m.bioguide_id) desc,
               f.fetched_at asc nulls first,
               m.bioguide_id
      limit ${limit}`;
