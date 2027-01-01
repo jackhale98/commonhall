@@ -113,5 +113,6 @@ In `site/.env` (copy `.env.example`) or the shell.
 | `CONGRESS_API_KEY` | `backfill`, `verify:votes` | |
 | `OPENSTATES_API_KEY` | `job -- state`, `verify:reps` | |
 | `BACKFILL_CONGRESS`, `BACKFILL_MAX_HOURS` | `backfill` | Set by the Backfill workflow |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SITE`, `DISCUSSION` | `check:polis` | Local only |
+| `SITE`, `DISCUSSION` | `check:polis` | Local only |
+| `SEED`, `SITE_ORIGIN` | `scripts/local-workers.sh` | Local only: SQL to fill the data Worker with; the site the Workers answer |
 | `TEST_DATABASE_URL` | database tests | Default: the local Supabase |

@@ -123,13 +123,14 @@ Treat results as indicative and publish participation counts with them.
   sends only the origin as its referrer (`referrerpolicy="origin"`).
 - Deleting the account doesn't delete its votes, which are in Pol.is with no name.
 
-Check this after any change to the embed. With both Workers running locally
-([CONTRIBUTING](../CONTRIBUTING.md#accounts)) and a discussion open in the local database:
+CI checks this on every push. To run it after a change to the embed, start both Workers with the
+seed ([CONTRIBUTING](../CONTRIBUTING.md#accounts)), then:
 
 ```sh
-PUBLIC_POLIS_SITE_ID=polis_check npm run build   # with the local Workers' addresses set
-# serve site/dist at http://localhost:4321/ (404.html for missing paths), then:
-DISCUSSION=<its id> npm run check:polis
+PUBLIC_STATE_DATA_URL=http://localhost:8788 PUBLIC_ACCOUNTS_URL=http://localhost:8787 \
+  PUBLIC_POLIS_SITE_ID=polis_check PUBLIC_OPEN_PARTICIPATION=false npm run build
+(cd site && npx astro preview --port 4321) &
+DISCUSSION=polis-check npm run check:polis
 ```
 
 The script opens the discussion signed out and as a signed-in resident, records
