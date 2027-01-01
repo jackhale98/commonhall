@@ -44,3 +44,4 @@ export * from './local/bristol.ts';
 export * from './local/middletown-311.ts';
 export * from './local/cambridge.ts';
 export * from './local/cambridge-data.ts';
+export * from './health-issues.ts';

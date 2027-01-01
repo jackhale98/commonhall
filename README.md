@@ -349,7 +349,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | `trim-past-congresses` | monthly | Database job: from two months after a Congress ends, deletes the action histories and co-sponsors of its bills that never left committee, unless someone follows or discusses them or a committee reported them; and member-by-member positions one Congress later (bills and vote totals stay, and Cloudflare D1 keeps it all) |
 | `check-database-size` | weekly | Database job: records the database size; the health check flags it above 400 MB and names the five largest tables |
 | `purge-api-usage`, `purge-archive-cache`, `purge-cron-history`, `purge-discussion-requests-anon`, `purge-feed-events`, `purge-geo-cache`, `purge-rate-limits` | daily | Database jobs: delete old request counts, expired caches, cron history, anonymous discussion requests, feed events and rate-limit rows |
-| Sync health (GitHub Action) | every 6 hours | Fails (and GitHub emails the owner) when a job failed or is overdue, the data Worker is down, empty or over 1.5 GB, or the accounts Worker is down or nobody can join; a source gone quiet is a warning; pings `HEARTBEAT_URL` if set; the same list is public at `/status/` |
+| Sync health (GitHub Action) | every 6 hours | Opens a GitHub issue when a job failed or is overdue, a source has gone quiet, the data Worker is down, empty or over 1.5 GB, or the accounts Worker is down or nobody can join, and closes it when that is over; fails (and GitHub emails the owner) only when a problem is new; pings `HEARTBEAT_URL` if set; the same list is public at `/status/` |
 
 The reasoning behind the main design choices is recorded in
 [docs/decisions.md](docs/decisions.md).

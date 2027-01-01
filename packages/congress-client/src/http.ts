@@ -105,6 +105,8 @@ export interface HttpOptions {
 
 /** How the syncs and loaders identify themselves (one place; CLAUDE.md "Data sources and parsers"). */
 export const USER_AGENT = 'commonhall (+https://github.com/jackhale98/commonhall)';
+/** Our name alone, for Legistar: since December 2026 its firewall refuses any user agent with a link in it. */
+export const PLAIN_USER_AGENT = 'commonhall';
 /** A browser-like user agent, for sites whose firewalls turn some scripted ones away (CivicClerk, Middletown). */
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (compatible; commonhall/1.0; +https://github.com/jackhale98/commonhall) AppleWebKit/537.36 (KHTML, like Gecko)';

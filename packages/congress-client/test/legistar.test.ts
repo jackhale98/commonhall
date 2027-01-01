@@ -59,6 +59,18 @@ describe('LegistarClient with recorded Boston responses', () => {
     expect(fetch.calls[1]!.searchParams.get('$skip')).toBe('1000');
   });
 
+  it('names us without a link, which its firewall refuses', async () => {
+    let agent: string | null = null;
+    const client = new LegistarClient({
+      fetch: async (_url, init) => {
+        agent = new Headers(init?.headers).get('user-agent');
+        return json([]);
+      },
+    });
+    await client.mattersModifiedSince(138, '2026-10-01T00:00:00Z');
+    expect(agent).toBe('commonhall');
+  });
+
   it('reads office records for seats held on a day', async () => {
     const fetch = replayFetch([
       {
