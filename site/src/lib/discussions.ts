@@ -1,5 +1,5 @@
 import { billLabel, parseBillId } from '@civic/congress-client/ids';
-import type { PolisProfile } from './auth';
+import type { SavedDistricts } from './auth';
 import { CITIES, cityOf, districtName, idWithinCity } from './cities';
 import { congressLabel, stateName } from './format';
 import {
@@ -39,19 +39,19 @@ export function hasEnded(d: Pick<Discussion, 'status' | 'closes_at'>, now = new 
 }
 
 /**
- * Residency (honor system): the address the user saved under Find my reps must be
+ * Residency (honor system): the place the visitor remembered under Find my reps must be
  * in the discussion's jurisdiction, and in its council district if it has one.
  */
 export function meetsResidency(
   d: Pick<Discussion, 'jurisdiction' | 'district' | 'residency_required'>,
-  p: Pick<PolisProfile, 'state' | 'city' | 'councilDistrict'> | null,
+  p: Pick<SavedDistricts, 'state' | 'city' | 'council_district'> | null,
 ): boolean {
   if (!d.residency_required) return true;
   if (!p?.state) return false;
   if (d.jurisdiction === 'federal') return true;
   if (/^[a-z]{2}$/.test(d.jurisdiction)) return p.state === d.jurisdiction.toUpperCase();
   if (p.city !== d.jurisdiction) return false;
-  return d.district === null || p.councilDistrict === d.district;
+  return d.district === null || p.council_district === d.district;
 }
 
 /** Link to the bill or council matter a discussion is about. */

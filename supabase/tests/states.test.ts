@@ -311,6 +311,16 @@ describe('sync-state', () => {
     ]);
     expect(kinds[0]!.summary).toBe('TX HB 5: Passed the House');
     expect(kinds[1]).toMatchObject({ member_type: 'state_legislator', member_id: 'ocd-person/tx-2' });
+
+    // An action dated ahead is news now, not on top of the feed until that day.
+    moved.latest_action_description = 'Effective 1/1/99';
+    moved.latest_action_date = '2099-01-01';
+    moved.updated_at = '2026-10-09T23:00:00.000000+00:00';
+    await runState(api, 1000, ['TX', 'CA'], '2026-10-10T07:00:00Z');
+    const [ahead] = await sql`
+      select occurred_at <= now() as now, payload ->> 'action_date' as date from public.feed_events
+       where summary = 'TX HB 5: Effective 1/1/99'`;
+    expect(ahead).toEqual({ now: true, date: '2099-01-01' });
   });
 
   it('records how many bills the session has, about weekly, for the coverage line', async () => {

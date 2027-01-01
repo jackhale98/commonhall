@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { accountUrl, hasStoredSession, polisProfile, type PolisProfile } from '../lib/auth';
-import { DEMO, OPEN_PARTICIPATION, POLIS_ORIGIN, POLIS_SITE_ID, hasSupabase } from '../lib/config';
+import { accountUrl, hasStoredSession, polisId, savedDistricts } from '../lib/auth';
+import { DEMO, OPEN_PARTICIPATION, POLIS_ORIGIN, POLIS_SITE_ID, hasAccounts } from '../lib/config';
+import { hasDataWorker } from '../lib/data-worker';
 import { isAcceptingInput, jurisdictionLabel, meetsResidency } from '../lib/discussions';
 import { href } from '../lib/paths';
 import { select } from '../lib/rest';
@@ -12,14 +13,12 @@ type Props = Pick<
 >;
 type Timing = Pick<Discussion, 'status' | 'opens_at' | 'closes_at'>;
 
-type Viewer =
-  { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'signed-in'; profile: PolisProfile } | { kind: 'error' };
+type Viewer = { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'signed-in'; xid: string } | { kind: 'error' };
 
 /**
  * A hosted Pol.is conversation, in an iframe we build ourselves (no Pol.is script runs
- * in this page, so nothing from Pol.is can read the page or the session in
- * localStorage). Privacy rules (see /privacy/ and docs/discussions.md):
- * - the only user identifier sent is profiles.polis_xid, a random UUID, and only when signed in;
+ * in this page, so nothing from Pol.is can read the page or the signed-in account). Privacy rules (see /privacy/ and docs/discussions.md):
+ * - the only user identifier sent is one made for this discussion alone, and only when signed in;
  * - parent_url is this page's clean URL, never the query string or fragment;
  * - the referrer is this site's origin only (referrerpolicy="origin").
  */
@@ -31,10 +30,10 @@ const preview = DEMO;
 export default function PolisDiscussion({ built = false, ...given }: Props & { built?: boolean }) {
   // A prerendered page is up to a day old. Ask whether the discussion has since been closed
   // or deleted before loading Pol.is, which would start a new conversation for a deleted one.
-  const [now, setNow] = useState<Timing | 'checking' | 'gone'>(built && hasSupabase ? 'checking' : given);
+  const [now, setNow] = useState<Timing | 'checking' | 'gone'>(built && hasDataWorker ? 'checking' : given);
   useEffect(() => {
     if (now !== 'checking') return;
-    select<Timing>('discussions', { id: `eq.${given.id}`, select: 'status,opens_at,closes_at' })
+    select<Timing>('published_discussions', { id: `eq.${given.id}`, select: 'status,opens_at,closes_at' })
       .then(([row]) => setNow(row ?? 'gone'))
       .catch(() => setNow(given));
   }, []);
@@ -51,17 +50,18 @@ export default function PolisDiscussion({ built = false, ...given }: Props & { b
   const container = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!hasSupabase || !hasStoredSession()) return setViewer({ kind: 'signed-out' });
-    polisProfile()
-      .then((profile) => setViewer(profile ? { kind: 'signed-in', profile } : { kind: 'signed-out' }))
+    if (!hasStoredSession()) return setViewer({ kind: 'signed-out' });
+    polisId(given.id)
+      .then((xid) => setViewer(xid ? { kind: 'signed-in', xid } : { kind: 'signed-out' }))
       .catch(() => setViewer({ kind: 'error' }));
   }, []);
 
   const open = isAcceptingInput(props);
-  const profile = viewer.kind === 'signed-in' ? viewer.profile : null;
-  const resident = meetsResidency(props, profile);
+  const xid = viewer.kind === 'signed-in' ? viewer.xid : null;
+  // Checked here, in the browser: neither Pol.is nor we are told where anyone lives.
+  const resident = meetsResidency(props, savedDistricts());
   // Signed-out visitors take part as anonymous Pol.is participants (Pol.is's own cookie, no xid).
-  const canParticipate = open && (preview || OPEN_PARTICIPATION || (profile !== null && resident));
+  const canParticipate = open && (preview || OPEN_PARTICIPATION || (xid !== null && resident));
 
   useEffect(() => {
     if (!enabled || typeof now === 'string' || viewer.kind === 'loading' || !container.current) return;
@@ -80,7 +80,7 @@ export default function PolisDiscussion({ built = false, ...given }: Props & { b
       auth_needed_to_write: 'false',
       topic: props.title,
     };
-    if (profile && canParticipate) params.xid = profile.xid;
+    if (xid && canParticipate) params.xid = xid;
     const query = Object.entries(params)
       .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
       .join('&');
@@ -108,7 +108,7 @@ export default function PolisDiscussion({ built = false, ...given }: Props & { b
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [typeof now, viewer.kind, canParticipate, profile?.xid, props.id, props.title]);
+  }, [typeof now, viewer.kind, canParticipate, xid, props.id, props.title]);
 
   const notice = (() => {
     if (!open)
@@ -119,7 +119,7 @@ export default function PolisDiscussion({ built = false, ...given }: Props & { b
     if (viewer.kind === 'loading') return null;
     if (viewer.kind === 'error') return 'Couldn’t check your account. You can read along; reload to take part.';
     if (OPEN_PARTICIPATION) return props.residency_required ? 'residents-asked' : null;
-    if (!profile) return hasSupabase ? 'signed-out' : null;
+    if (!xid) return hasAccounts ? 'signed-out' : null;
     if (!resident) return 'not-resident';
     return null;
   })();
@@ -152,8 +152,9 @@ export default function PolisDiscussion({ built = false, ...given }: Props & { b
         </p>
       ) : notice === 'not-resident' ? (
         <p class="notice">
-          This discussion is for residents of {jurisdictionLabel(props)}. Save your address under{' '}
-          <a href={href('reps/')}>Find my reps</a> to take part; you can still read along.
+          This discussion is for residents of {jurisdictionLabel(props)}. Look up your address under{' '}
+          <a href={href('reps/')}>Find my reps</a> and choose “Remember on this device” to take part; you can still read
+          along.
         </p>
       ) : (
         notice && <p class="notice">{notice}</p>

@@ -258,7 +258,7 @@ export const loadFundingBills = memo(async (): Promise<FundingBill[]> => {
 
 /**
  * Bills with a prebuilt page, whole: the ones that moved past committee, and any with a
- * published discussion or two or more followers. In demo mode, every bill in the snapshot.
+ * published discussion. In demo mode, every bill in the snapshot.
  */
 const loadPrerendered = memo(async (): Promise<WholeBill[]> => {
   if (DEMO) {
@@ -271,21 +271,12 @@ const loadPrerendered = memo(async (): Promise<WholeBill[]> => {
       subjects: of<{ bill_id: string; subject: string }>('bill_subjects', b.id).map((s) => s.subject),
     }));
   }
-  const [moving, followed, discussions] = await Promise.all([
-    movingBills(CURRENT_CONGRESS),
-    selectAll<{ target_id: string }>('followed_targets', {
-      select: 'target_id',
-      target_type: 'eq.bill',
-      followers: 'gte.2',
-      order: 'target_id.asc',
-    }),
-    loadDiscussions(),
-  ]);
+  const [moving, discussions] = await Promise.all([movingBills(CURRENT_CONGRESS), loadDiscussions()]);
   const byId = new Map(moving.map((b) => [b.id, b]));
-  const wanted = [
-    ...followed.map((f) => f.target_id),
-    ...discussions.filter((d) => d.target_type === 'bill').map((d) => d.target_id!),
-  ].filter((id) => id?.startsWith(`${CURRENT_CONGRESS}-`) && !byId.has(id));
+  const wanted = discussions
+    .filter((d) => d.target_type === 'bill')
+    .map((d) => d.target_id!)
+    .filter((id) => id.startsWith(`${CURRENT_CONGRESS}-`) && !byId.has(id));
   for (const b of await wholeBills([...new Set(wanted)])) byId.set(b.id, b);
   // In the list's order (latest action first).
   return (await loadBills()).flatMap((b) => byId.get(b.id) ?? []);
@@ -1214,11 +1205,15 @@ export interface LocalSponsorship {
   sequence: number | null;
 }
 
-/** Council matters with a prerendered page, every city (all of them in demo mode). */
+/** Council matters with a prerendered page, every city: those with a discussion (all in demo mode). */
 export const loadPrerenderLocalMatters = memo(async () => {
   const ids = DEMO
     ? (DEMO_TABLES.local_matters as unknown as LocalMatter[]).map((m) => m.id)
-    : (await selectAll<{ id: string }>('local_matters_prerender', { select: 'id', order: 'id.asc' })).map((r) => r.id);
+    : (await loadDiscussions())
+        .filter((d) => d.target_type === 'local_matter')
+        .map((d) => d.target_id!)
+        .filter((id, i, all) => all.indexOf(id) === i)
+        .sort();
   const [matters, actions, sponsors] = await Promise.all([
     selectByIds<LocalMatter>('local_matters', 'id', ids, { select: LOCAL_MATTER_COLUMNS, order: 'id.asc' }),
     selectByIds<LocalMatterAction>('local_matter_actions', 'matter_id', ids, { order: 'matter_id.asc,seq.asc' }),
@@ -1273,7 +1268,7 @@ export const loadCouncilDistricts = memoByCity((city) =>
 /**
  * State bills with a prerendered page: Massachusetts and Connecticut bills that moved
  * (marked by the data Worker) in the newest session on file, plus any state bill with a
- * published discussion or at least two followers. When a session is over its other bills
+ * published discussion. When a session is over its other bills
  * lose their page, so pages don't pile up with each session; their addresses still open
  * through the shared fallback.
  */
@@ -1281,14 +1276,8 @@ export const loadPrerenderStateBills = memo(async () => {
   if (DEMO) return DEMO_TABLES.state_bills as unknown as StateBill[];
   const sessions = await loadStateBillSessions();
   const notable = (await notableStateBills()).filter((b) => sessions.get(b.state)?.[0]?.id === b.session);
-  const followed = await selectAll<{ target_id: string }>('followed_targets', {
-    select: 'target_id',
-    target_type: 'eq.state_bill',
-    followers: 'gte.2',
-    order: 'target_id.asc',
-  });
   const discussed = (await loadDiscussions()).filter((d) => d.target_type === 'state_bill' && d.target_id);
-  const wanted = await stateBillsByIds([...followed.map((f) => f.target_id), ...discussed.map((d) => d.target_id!)]);
+  const wanted = await stateBillsByIds(discussed.map((d) => d.target_id!));
   const byId = new Map([...notable, ...wanted].map((b) => [b.id, b]));
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 });
@@ -1297,9 +1286,8 @@ export const loadPrerenderStateBills = memo(async () => {
 
 /** Published discussions (open and closed). Drafts are never public. */
 export const loadDiscussions = memo(async () =>
-  selectAll<Discussion>('discussions', {
+  selectAll<Discussion>(DEMO ? 'discussions' : 'published_discussions', {
     select: DISCUSSION_COLUMNS,
-    status: 'neq.draft',
     order: 'created_at.desc',
   }),
 );

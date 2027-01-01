@@ -1078,9 +1078,6 @@ button.danger {
   border-color: var(--danger);
   color: var(--danger);
 }
-.signin {
-  max-width: 32rem;
-}
 .home-feed {
   margin-bottom: var(--space-6);
 }
@@ -4095,7 +4092,26 @@ span.source-note::before {
   margin-left: 0.35em;
 }
 
-/* The account page's passkeys (PasskeyPanel). */
+/* The account page. */
+.recovery-code {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 2px dashed var(--border);
+  font-family: ui-monospace, monospace;
+  font-size: 1.25rem;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.code-input {
+  font-family: ui-monospace, monospace;
+}
+.account-number {
+  overflow-wrap: anywhere;
+}
+.account-messages:empty {
+  display: none;
+}
 .passkey-list {
   list-style: none;
   margin: 0;

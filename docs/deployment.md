@@ -1,7 +1,7 @@
 # Deployment and operations
 
 How the production site is set up and run: GitHub Pages for the website, Supabase
-for the database, sign-in and scheduled jobs. Follow the steps in order the first
+for the working database and scheduled jobs, Cloudflare for the data the site reads and for accounts. Follow the steps in order the first
 time; the later sections cover day-to-day checks and troubleshooting. The same
 steps work for anyone running their own copy.
 
@@ -21,7 +21,7 @@ Every setting is also listed in one table in [configuration.md](configuration.md
 4. [Create the database and deploy the functions](#4-create-the-database-and-deploy-the-functions)
 5. [Function secrets](#5-function-secrets)
 6. [Turn on the schedules](#6-turn-on-the-schedules)
-7. [Sign-in (Auth)](#7-sign-in-auth)
+7. [Accounts](#7-accounts)
 8. [Load data](#8-load-data)
 9. [Switch the site to live data](#9-switch-the-site-to-live-data)
 10. [Optional: discussions and maintainers](#10-optional-discussions-and-maintainers)
@@ -35,16 +35,15 @@ Every setting is also listed in one table in [configuration.md](configuration.md
 Everything but one piece runs on free tiers:
 
 - the GitHub repository (the site is served by GitHub Pages);
-- a free [Supabase](https://supabase.com) project (database, sign-in, scheduled jobs);
-- a [Cloudflare](https://cloudflare.com) account for the data Worker, which keeps
-  bills and roll calls, from Congress and the states, in D1 (decisions
-  [§133 and §148](decisions.md)). CommonHall uses the
+- a free [Supabase](https://supabase.com) project (database, scheduled jobs);
+- a [Cloudflare](https://cloudflare.com) account for two Workers: the data Worker, which
+  keeps all the public data and the discussions in D1 (decisions
+  [§133, §148 and §149](decisions.md)), and the accounts Worker (step 7). CommonHall uses the
   $5-a-month Workers Paid plan. The free plan's daily D1 limits (100,000 rows written,
   5 million read) are enough for a small fork but not for the first national load;
-  the site reads bills and roll calls only from the Worker, so without one it shows none;
+  the site reads public data only from the Worker, so without one it shows none;
 - a free [Congress.gov API key](https://api.congress.gov/sign-up/) and a free
   [Open States API key](https://open.pluralpolicy.com/accounts/profile/);
-- recommended: a free SMTP provider (for example Resend or Brevo) for sign-in emails;
 - optional: a [Pol.is](https://pol.is) account for discussions.
 
 Until Supabase is connected (no `PUBLIC_SUPABASE_URL` variable), the Pages deploy
@@ -149,6 +148,7 @@ now**; the others can be set any time:
 | `PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | Yes for the live site. Empty = demo build |
 | `PUBLIC_SUPABASE_ANON_KEY` | the publishable (anon) key from Project Settings → API Keys | Yes for the live site |
 | `PUBLIC_STATE_DATA_URL` | your data Worker's address (`https://data.<domain>`) | For all public data: without it a fork's pages are empty. CommonHall's own repository uses `https://data.commonhall.org` |
+| `PUBLIC_ACCOUNTS_URL` | your accounts Worker's address (`https://accounts.<domain>`) | For accounts: without it a fork has no sign-in, follows or feed. CommonHall's own repository uses `https://accounts.commonhall.org` |
 | `PUBLIC_SITE_NAME` | the name in the header and page titles | No (default "CommonHall") |
 | `PUBLIC_POLIS_SITE_ID` | your Pol.is site id (`polis_…`) | No; turns on discussions (in the demo, the examples are an open preview without sign-in) |
 | `PUBLIC_OPEN_PARTICIPATION` | `false` to require sign-in for discussions | No; leave unset for open participation |
@@ -283,75 +283,24 @@ A `401` in `net._http_response` means the Vault `sync_secret` and the function
 `SYNC_SECRET` differ. To change one, run
 `select vault.update_secret((select id from vault.secrets where name = 'sync_secret'), '<new>');`.
 
-## 7. Sign-in (Auth)
+## 7. Accounts
 
-1. Authentication → URL Configuration: set **Site URL** to
-   `https://<user>.github.io/<repo>/` and add
-   `https://<user>.github.io/<repo>/account/` to **Redirect URLs** (plus your custom
-   domain's `/account/` if you have one).
-2. Authentication → Emails → SMTP Settings: enable custom SMTP with your provider
-   (see [Email for sign-in (SMTP)](#email-for-sign-in-smtp) below). Supabase's
-   built-in sender allows only a few emails an hour and is meant for testing.
-3. Authentication → Emails → Templates → Magic Link: paste
-   `supabase/templates/magic_link.html`.
-4. Authentication → Sign In / Providers: keep **Email** on; password sign-in and
-   other providers are not used.
-5. Passkeys (optional, beside the email link): in the same section, turn on
-   **Passkeys** and set the WebAuthn relying party: **ID** your domain without
-   `https://` or a path (`commonhall.org`), **display name** `CommonHall`, and
-   **origins** the site's address (`https://commonhall.org`). Until they are on, the
-   site shows no passkey buttons (it reads `passkeys_enabled` from Auth's public
-   settings). A passkey belongs to its domain: after moving the site to another
-   domain, existing passkeys stop working and people sign in by email and add new
-   ones.
+People sign in with a passkey, through a Worker of their own (`workers/accounts`). There
+is no email to set up. [accounts-security.md](accounts-security.md) says what it keeps.
 
-### Email for sign-in (SMTP)
+1. Check your zone's DNS records: no subdomain may serve pages, because any of them
+   could ask for the site's passkeys ([why](accounts-security.md#no-pages-on-other-commonhallorg-subdomains)).
+2. Create the database: `npx wrangler d1 create commonhall-accounts`, or D1 → Create in
+   the dashboard. Put its id under `[[d1_databases]]` in `workers/accounts/wrangler.toml`
+   as `database_id`. In your own copy, also change `routes`, `SITE_ORIGIN` and `RP_ID` there.
+3. Add the `POLIS_KEY` secret in GitHub (step 3d).
+4. Run Actions → **Deploy Workers**. It applies the migrations and deploys the data Worker,
+   then the accounts Worker, which depends on it.
+5. Check: `https://accounts.<domain>/health` answers `{"ok":true,…}`. Create an account on the
+   site, save the recovery code, sign out and sign in again.
 
-Sign-in is by emailed link, so the site needs a mail provider. Both of these have
-free tiers that cover a small site:
-
-| Provider | Free tier | Host | Port | Username | Password |
-| --- | --- | --- | --- | --- | --- |
-| [Resend](https://resend.com) | 3,000 emails a month (100 a day) | `smtp.resend.com` | `465` | `resend` | an API key |
-| [Brevo](https://www.brevo.com) | 300 emails a day | `smtp-relay.brevo.com` | `587` | your SMTP login | an SMTP key |
-
-1. **Create an account** with the provider.
-2. **Verify where mail comes from.** Add a domain you own (for example
-   `mail.example.org`) and create the DNS records the provider shows: SPF and
-   DKIM, plus a DMARC record (`_dmarc`, `v=DMARC1; p=none`) if you have none.
-   Wait until the provider marks the domain verified. Without your own domain,
-   Brevo can verify a single sender address instead; Resend's shared test domain
-   only delivers to your own address, so it is not enough for real users.
-3. **Get the SMTP credentials.** Resend: API Keys → create a key with sending
-   access; the username is `resend` and the key is the password. Brevo: SMTP &
-   API → SMTP → generate an SMTP key; use the login shown there as the username.
-   The password is shown once; paste it straight into Supabase and keep it
-   nowhere else (never in this repo or a GitHub secret; only Supabase needs it).
-4. **Enter them in Supabase.** Authentication → Emails → SMTP Settings → enable
-   **Custom SMTP**:
-   - Sender email: an address on the verified domain, e.g. `no-reply@mail.example.org`
-   - Sender name: `CommonHall`
-   - Host, port, username and password from the table above
-   - Minimum interval between emails: keep the default (60 seconds per user)
-5. **Raise the email rate limit.** Authentication → Rate Limits → emails sent per
-   hour: about 30 to start (custom SMTP lifts the built-in cap of 2). Raise it
-   if sign-ins grow, staying within the provider's daily limit.
-6. **Use the site's email template** (step 3 above) so the message names the
-   site and explains why it was sent.
-7. **Test.** Sign in on the live site with your own address. The email should
-   arrive within a minute, and the link should land on `/account/` signed in.
-   If it does not arrive, check the provider's logs first, then Supabase →
-   Logs → Auth.
-
-Common problems:
-
-| Symptom | Fix |
-| --- | --- |
-| "Error sending magic link email" | Wrong host, port or password; port `465` needs SSL, `587` uses STARTTLS. Re-enter the password. |
-| Provider log says the sender is not verified | The sender email must be on the verified domain. |
-| Emails land in spam | Check SPF, DKIM and DMARC are all verified; avoid a free-mail sender address (gmail.com and so on). |
-| The link opens the home page, not signed in | Add `https://<user>.github.io/<repo>/account/` to Redirect URLs (step 1). |
-| "Email rate limit exceeded" | Raise the limit in step 5. |
+Supabase's own sign-in is no longer used. Turn off Authentication → Sign In / Providers →
+**Email** there, and close the mail provider's account or key.
 
 ## 8. Load data
 
@@ -408,7 +357,7 @@ Common problems:
 Wait until the data is in: members load in the backfill's first hour, every bill
 within about a day, and Boston council meetings within 15 minutes (matters over the next couple of hours).
 Check with `select count(*) from bills;` and `select count(*) from members;` in the
-SQL editor. Sign-in (step 7) should be set up too.
+SQL editor. Accounts (step 7) should be set up too.
 
 1. Add the repository variables `PUBLIC_SUPABASE_URL` (`https://<ref>.supabase.co`)
    and `PUBLIC_SUPABASE_ANON_KEY` (the publishable key), as described in step 3e.
@@ -422,11 +371,11 @@ the two variables and redeploy.
 ## 10. Optional: discussions and maintainers
 
 Follow [discussions.md](discussions.md) to connect Pol.is, then make
-yourself a maintainer in the SQL editor:
+yourself a maintainer in the D1 console of `commonhall-accounts`, with the number
+from your account page:
 
 ```sql
-insert into public.admins (user_id, role)
-select id, 'admin' from auth.users where email = 'you@example.org';
+update accounts set maintainer = 1 where id = '<your account number>';
 ```
 
 ## Custom domain or repository rename
@@ -454,8 +403,9 @@ See [domain-and-rename.md](domain-and-rename.md) for the full, ordered checklist
 | "IPv6 is not supported on your current network" in Deploy Supabase | `SUPABASE_DB_URL` is missing or is the direct (IPv6) string; set it to the session pooler string |
 | Backfill cannot connect | `SUPABASE_DB_URL` is the direct (IPv6) string; use the session pooler string |
 | Nothing syncs | Vault secrets missing or unnamed (the `name` column is empty), or `SYNC_SECRET` mismatch (step 6 queries) |
-| Sign-in link opens the wrong page or errors | The `/account/` URL is not in Redirect URLs |
-| Sign-in emails never arrive | Built-in email rate limit; configure SMTP ([Email for sign-in](#email-for-sign-in-smtp)) |
+| Signing in says the site can't use this service | `SITE_ORIGIN` in `workers/accounts/wrangler.toml` isn't the site's address |
+| "This browser won't use passkeys on this page" | `RP_ID` isn't the site's domain |
+| Nobody can join | 1,000 new passkeys were made today; `/health` on the accounts Worker says so, and it ends at midnight UTC |
 | Find my reps fails with a CORS error | `SITE_ORIGINS` does not include the site's origin |
 | Bill pages are missing for most bills | Expected: only notable bills are prerendered; others load at `/bill/?id=…` |
 
@@ -464,7 +414,7 @@ See [domain-and-rename.md](domain-and-rename.md) for the full, ordered checklist
 ```sh
 SUPABASE_DB_URL=… npm run verify:votes        # stored roll-call totals vs the House Clerk and senate.gov
 SUPABASE_DB_URL=… OPENSTATES_API_KEY=… npm run verify:reps   # 11 addresses in 10 states + DC, 10 Boston addresses
-SUPABASE_SERVICE_ROLE_KEY=… npm run check:polis   # nothing about the user but a random id reaches pol.is
+npm run check:polis   # nothing about the user but a random id reaches pol.is (see discussions.md)
 ```
 
 `sync_state` shows each job's cursor, last success, last error and requests

@@ -35,7 +35,7 @@ the site.
 | `PUBLIC_SUPABASE_URL` | for the live site | `deploy.yml` (build) | Empty: the site builds in demo mode |
 | `PUBLIC_SUPABASE_ANON_KEY` | for the live site | `deploy.yml` (build) | Publishable (anon) key; safe only because RLS is on everywhere |
 | `PUBLIC_STATE_DATA_URL` | for all public data | `deploy.yml` (build), `sync-health.yml` | The data Worker's address. Unset: `https://data.commonhall.org` in CommonHall's own repository, no public data in a fork |
-| `PUBLIC_ACCOUNTS_URL` | for accounts | `sync-health.yml` | The accounts Worker's address. Unset: `https://accounts.commonhall.org` in CommonHall's own repository, no accounts in a fork |
+| `PUBLIC_ACCOUNTS_URL` | for accounts | `deploy.yml` (build), `sync-health.yml` | The accounts Worker's address. Unset: `https://accounts.commonhall.org` in CommonHall's own repository, no accounts in a fork |
 | `PUBLIC_SITE_NAME` | no | `deploy.yml` (build) | Default "CommonHall" |
 | `PUBLIC_OPEN_PARTICIPATION` | no | `deploy.yml` (build) | Open (anyone may vote and write); `false` requires sign-in and enforces residency |
 | `PUBLIC_POLIS_SITE_ID` | no | `deploy.yml` (build) | Turns on the discussion embed |
@@ -86,14 +86,15 @@ SQL editor. Read by `private.invoke_sync()` when pg_cron fires.
 | `project_url` | `https://<ref>.supabase.co` |
 | `sync_secret` | the same value as the `SYNC_SECRET` function secret |
 
-## Supabase dashboard settings
+## Cloudflare Worker settings
 
-| Setting | Value |
-| --- | --- |
-| Authentication → URL Configuration → Site URL | `https://<user>.github.io/<repo>/` |
-| Authentication → URL Configuration → Redirect URLs | `https://<user>.github.io/<repo>/account/` (and a custom domain's) |
-| Authentication → Emails → SMTP Settings | your SMTP provider (step-by-step: [deployment guide](deployment.md#email-for-sign-in-smtp)) |
-| Authentication → Emails → Templates → Magic Link | `supabase/templates/magic_link.html` |
+In `workers/data/wrangler.toml` and `workers/accounts/wrangler.toml`, public and in the repository:
+
+| Name | Worker | Value |
+| --- | --- | --- |
+| `SITE_ORIGIN` | both | The one site whose pages may use accounts, read a feed or ask for a discussion |
+| `RP_ID` | accounts | The domain passkeys belong to. Changing it makes every passkey useless |
+| `routes`, `database_id` | both | The Worker's address and its D1 database |
 
 ## Local development and scripts
 
@@ -103,6 +104,7 @@ In `site/.env` (copy `.env.example`) or the shell.
 | --- | --- | --- |
 | `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY` | site | From `npx supabase status` |
 | `PUBLIC_STATE_DATA_URL` | site | The data Worker with the public data; `https://data.commonhall.org` works for development |
+| `PUBLIC_ACCOUNTS_URL` | site | A local accounts Worker (see [CONTRIBUTING](../CONTRIBUTING.md#accounts)). The live one answers only commonhall.org |
 | `PUBLIC_DEMO` | site | `true` with no Supabase: build from `demo.json` |
 | `PUBLIC_POLIS_SITE_ID` | site | Optional |
 | `SITE_URL`, `BASE_PATH` | site build | Default `http://localhost:4321` and `/` |

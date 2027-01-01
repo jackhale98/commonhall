@@ -41,9 +41,7 @@ export default function VoteView({ initial }: Props) {
   const [mine, setMine] = useState<SavedDistricts | null>(null);
 
   useEffect(() => {
-    savedDistricts()
-      .then(setMine)
-      .catch(() => undefined);
+    setMine(savedDistricts());
   }, []);
 
   useEffect(() => {

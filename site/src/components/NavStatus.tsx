@@ -1,23 +1,21 @@
 import { useEffect, useState } from 'preact/hooks';
-import { getClient, hasStoredSession } from '../lib/auth';
+import { forgetOldSession, hasStoredSession } from '../lib/auth';
+import { unreadCount } from '../lib/feed';
 
-/** Unread count next to "Feed" for signed-in users; renders nothing otherwise. */
+/** How much is new next to "Feed" for signed-in visitors; renders nothing otherwise. */
 export default function NavStatus() {
   const [count, setCount] = useState(0);
   useEffect(() => {
-    if (!hasStoredSession()) return;
-    (async () => {
-      const client = await getClient();
-      const { data } = await client.auth.getSession();
-      if (!data.session) return;
-      const { data: n } = await client.rpc('feed_unread_count');
-      if (typeof n === 'number') setCount(n);
-    })().catch(() => undefined);
+    forgetOldSession();
+    if (hasStoredSession())
+      unreadCount()
+        .then(setCount)
+        .catch(() => undefined);
   }, []);
   if (count === 0) return null;
   return (
-    <span class="badge" aria-label={`${count} unread`}>
-      {count > 99 ? '99+' : count}
+    <span class="badge" aria-label={`${count} new`}>
+      {count >= 30 ? '30+' : count}
     </span>
   );
 }

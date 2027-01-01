@@ -195,15 +195,15 @@ new city is a sync plus an entry in `site/src/lib/cities.ts`, no page code
 
 - **Find my reps:** enter an address to get your members of Congress, state
   legislators and, in the cities we cover, your district and at-large councilors.
-  Remember it on your device (no account) or save it to your account, and the home
+  Remember it on your device, and the home
   page opens with **Your government**: your representatives, how your members of
   Congress voted lately, and your city's next meeting, 311 and budget. Bill pages
   then say whether your members of Congress sponsored or voted on the bill, and vote
   pages show their votes first. Only the districts and town are kept, never the
   street address.
 - **Follow** any bill, council matter, legislator or discussion and see everything
-  that changed in one **feed**. Sign-in is by emailed link, or by a passkey added
-  after the first sign-in; there are no passwords.
+  that changed in one **feed**. Signing up takes a passkey (your fingerprint,
+  face or PIN) and nothing else: no email address, name or password.
 - **Discussions:** structured public conversations (powered by
   [Pol.is](https://pol.is)) on Boston council matters, Massachusetts and federal
   bills, executive orders and Supreme Court decisions, listed local first. You vote
@@ -284,25 +284,27 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
                                    │  API keys stay here
                                    ▼
                     Supabase Postgres (row-level security everywhere)
-                    + Cloudflare D1 behind a read-only Worker (all public data)
+                    + Cloudflare D1 behind a Worker (all public data, discussions)
                       │                                    │
       Nightly site build (GitHub Actions)       Your browser (public, read-only key)
                       │                                    │
-          Static website on GitHub Pages  ◄────────────────┘  live updates, follows, feed
+          Static website on GitHub Pages  ◄────────────────┘  live updates, feed
+                      │
+          Accounts Worker with its own D1 database (passkeys, follows)
 ```
 
 - **A fast static site.** Pages are built ahead of time and served by GitHub
   Pages. Members, councilors, discussions and notable items (bills past
-  committee, advancing Massachusetts and Connecticut bills, anything followed or discussed) get
+  committee, advancing Massachusetts and Connecticut bills, anything with a discussion) get
   their own prebuilt pages; everything else loads on request at the same kind of
   link, so every bill still has a shareable page.
 - **Always current.** Each page fetches its latest status and actions when you
   open it, so changes appear without waiting for the nightly rebuild.
 - **Scheduled sync jobs** fetch only what changed since their last run, stay within
   each source's request limits, and can stop and resume safely.
-- **Security by default.** API keys never reach the browser. The browser uses a
-  public read-only key, and row-level security limits every table so people can
-  only read public data and their own account.
+- **Security by default.** API keys never reach the browser. The browser reads
+  public data only. Accounts are in a database of their own that nothing but the
+  accounts Worker can reach ([what it keeps and how it is protected](docs/accounts-security.md)).
 - **Cheap to run.** The site and database fit the free tiers of GitHub and
   Supabase. The site reads public data from Cloudflare D1 behind a small Worker, on
   Cloudflare's $5-a-month Workers plan, so the Supabase database stays under its 500 MB.
@@ -357,12 +359,12 @@ The reasoning behind the main design choices is recorded in
 - **Nonpartisan.** Neutral wording, the same treatment for every party, and party
   colours used only to show data.
 - **No ads, no tracking.** The site has no analytics or tracking scripts.
-- **Minimal data.** An account stores your email, what you follow and, only if you
-  choose to save it, your matched address and districts. Delete any of it, or your
-  whole account, at any time.
+- **Minimal data.** An account is a random number, your passkeys' public halves and
+  what you follow: no email address, name or address. Your districts stay on your
+  device. Delete any of it, or your whole account, at any time.
 - **Discussions stay anonymous.** Discussions are Pol.is polls in an iframe; no
   Pol.is code runs in the site's own pages. When you're signed in, Pol.is receives a
-  random ID for you, never your name, email, account ID or address. Like any site
+  random ID for you, different in every discussion, never your account number or districts. Like any site
   you load, Pol.is sees your IP address and keeps its own cookie in its frame.
 
 Full details are on the site's [privacy page](https://commonhall.org/privacy/)
@@ -376,12 +378,11 @@ create them from the site; Pol.is creates the poll the first time its page loads
 **One-time setup**
 
 1. Set the repository variable `PUBLIC_POLIS_SITE_ID` (Pol.is → **Integrate**).
-2. Sign in to the site once, then make yourself a maintainer in the Supabase SQL
-   editor:
+2. Create an account on the site, copy its number from the account page, and make it a
+   maintainer in the Cloudflare dashboard (D1 → `commonhall-accounts` → Console):
 
    ```sql
-   insert into public.admins (user_id, role)
-   select id, 'admin' from auth.users where email = 'you@example.org';
+   update accounts set maintainer = 1 where id = '<your account number>';
    ```
 
 **Create a discussion**
@@ -431,7 +432,8 @@ The full guide is [docs/discussions.md](docs/discussions.md).
 | Federal bills and roll-call votes | Loading: the first full load of the current Congress takes about a day; recently active bills and the newest votes arrive first |
 | Boston council districts | Loaded |
 | Campaign finance (FEC) | Ready; fills in over the first week after deploy (about 535 members, refreshed weekly) |
-| Accounts, following, feed, Find my reps | Ready; sign-in needs an email (SMTP) provider in Supabase Auth |
+| Accounts, following, feed | Passkeys only, on Cloudflare; built, switching over from Supabase |
+| Find my reps | Live |
 | Massachusetts bills | Live; refreshed with the hourly Open States sync |
 | Massachusetts and Connecticut state budgets, Connecticut town budgets | Ready; load on the first daily run after deploy |
 | Federal spending (Treasury statement, agencies, awards by district) | Ready; loads on the first daily run after deploy |
@@ -482,6 +484,7 @@ Checks (CI runs the same): `npm run lint`, `npm run typecheck`,
 | [Configuration reference](docs/configuration.md) | Every secret, variable and setting in one place |
 | [Discussions](docs/discussions.md) | Setting up Pol.is, creating and moderating discussions, privacy rules |
 | [Custom domain and repository rename](docs/domain-and-rename.md) | Switching to your own domain or renaming the repo without breaking sign-in, links or the backfill |
+| [Accounts and security](docs/accounts-security.md) | What an account stores, how it is protected, maintainers |
 | [Design decisions](docs/decisions.md) | Why things work the way they do |
 | [Contributing](CONTRIBUTING.md) | Local setup, checks and project rules |
 

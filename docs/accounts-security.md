@@ -1,8 +1,7 @@
 # Accounts: what is kept, and how it is protected
 
 Accounts are a Cloudflare Worker (`workers/accounts`) with a database of its own
-(docs/decisions.md §143 and §150). It is running, but the site still
-signs people in through Supabase until the next step. This page is the reference for what it may
+(docs/decisions.md §143 and §150). This page is the reference for what it may
 store. A change that stores more must change this page first; a test compares the tables
 with a fixed list.
 

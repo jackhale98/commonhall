@@ -1,14 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { hasSupabase } from '../lib/config';
-import {
-  accountUrl,
-  follow,
-  getSession,
-  hasStoredSession,
-  isFollowing,
-  savePendingFollow,
-  unfollow,
-} from '../lib/auth';
+import { hasAccounts } from '../lib/config';
+import { accountUrl, follow, hasStoredSession, isFollowing, savePendingFollow, unfollow } from '../lib/auth';
 
 interface Props {
   targetType: 'bill' | 'member' | 'state_bill' | 'state_legislator' | 'local_matter' | 'local_official' | 'discussion';
@@ -41,9 +33,9 @@ export default function FollowButton({ targetType, targetId, label }: Props) {
     }
     (async () => {
       try {
-        const session = await getSession();
-        if (!session) return setState('signed-out');
-        settle(await isFollowing(targetType, targetId));
+        const following = await isFollowing(targetType, targetId);
+        if (following === null) return setState('signed-out');
+        settle(following);
       } catch {
         setState('error');
       }
@@ -61,19 +53,22 @@ export default function FollowButton({ targetType, targetId, label }: Props) {
     try {
       if (known === null) {
         // We never learned whether they follow it: check first, and let them decide.
-        settle(await isFollowing(targetType, targetId));
+        const following = await isFollowing(targetType, targetId);
+        if (following === null) setState('signed-out');
+        else settle(following);
         return;
       }
       if (known) await unfollow(targetType, targetId);
       else await follow(targetType, targetId);
       settle(!known);
     } catch {
-      setState('error');
+      // Signed out meanwhile: the next press leads to signing in.
+      setState(hasStoredSession() ? 'error' : 'signed-out');
     }
   };
 
-  // No accounts without a Supabase project (e.g. the demo build).
-  if (!hasSupabase) return null;
+  // A copy of the site without accounts, such as the demo.
+  if (!hasAccounts) return null;
   const following = state === 'following';
   // While saving or after an error, the name still says what a press will do.
   const action = known ? `Unfollow ${label}` : `Follow ${label}`;

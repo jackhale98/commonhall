@@ -6,7 +6,7 @@ matter. Participants vote agree, disagree or pass on short statements and can ad
 their own; Pol.is groups people by how they vote and reports where opinion divides
 and where it agrees.
 
-Maintainers create discussions. Anyone, signed in or not, can ask for one on a
+Maintainers create discussions. Anyone can ask for one, without an account, on a
 council matter, bill, Massachusetts bill, executive order or Supreme Court decision
 page; request counts are public, requesters are not.
 
@@ -26,15 +26,16 @@ enforce residency again, set the repository variable
    build (no Supabase connected) the two example discussions are an open preview:
    anyone may vote and write, since there are no accounts. Loading them creates
    the example conversations in your Pol.is account; delete them there when done.
-3. Make yourself a maintainer. In the Supabase SQL editor (service role):
+3. Make yourself a maintainer: create an account on the site, copy its number from the
+   account page, and run this in the Cloudflare dashboard (D1 → `commonhall-accounts` →
+   Console):
 
    ```sql
-   insert into public.admins (user_id, role)
-   select id, 'admin' from auth.users where email = 'you@example.org';
+   update accounts set maintainer = 1 where id = '<your account number>';
    ```
 
-   `role` is `admin` or `moderator`; both can manage discussions today. Users
-   cannot add themselves (RLS), and the list of admins is not readable by anyone.
+   No page or route can turn it on. Using the recovery code turns it off
+   ([why](accounts-security.md#maintainers)).
 
 ## Creating a discussion
 
@@ -49,7 +50,8 @@ enforce residency again, set the repository variable
    its first day and takes votes through the end of its last.
    The **page address** is made from the question (`/discussions/<id>/`). It is also
    the Pol.is `page_id`, so it can't change once saved.
-4. **Save as a draft**. Drafts are visible only to maintainers.
+4. **Save as a draft**. Drafts are visible only to maintainers. Saving, opening, closing and
+   deleting ask for your passkey if you last used it more than ten minutes ago.
 5. Press **View** on the draft (`/discussion/?id=<id>`)
    while signed in to the site and to your Pol.is account. With a `site_id`
    and a new `page_id`, Pol.is creates the conversation on first load and makes
@@ -82,26 +84,27 @@ view expressed. Check open discussions at least daily.
 - Pol.is keeps the votes and statements. Delete the conversation in Pol.is too: a new
   discussion with the same page address would pick the old one up again.
 - The home page, the lists, the item's page and the discussion's own page all ask for
-  the current status when they load, so opening, closing and deleting show at once. The
+  the current status when they load, so opening, closing and deleting show within a minute. The
   site search still finds a deleted one until the next nightly rebuild (or run the
   **Nightly rebuild** workflow).
 - A discussion past its last day is listed as closed, without anyone pressing Close.
 
 ## Requests
 
-Signed-in requests are stored against the account. Signed-out requests use a
-random id kept in the browser's local storage (`civic.request-client`), stored with
-the item and nothing else, through `set_anonymous_discussion_request`; the table
-is not readable by anyone. At most 300 new anonymous requests an hour are
-accepted site-wide, so a script cannot flood the counts. The admin page's
-**People asked about** list combines both and leaves out items that already have a
+Asking needs no account and isn't tied to one. The browser makes a random number for each item
+it asks about and keeps it in local storage (`commonhall-asked`); the data Worker stores that
+number with the item and the time, and nothing else, for 180 days. So a request counts once, can
+be taken back, and can't be matched with the same person's other requests. Four a minute are
+accepted from one network, and 300 an hour and 1,000 a day from everyone, and only for items in
+the public data. The admin page's
+**People asked about** list leaves out items that already have a
 discussion (those are folded below it). **Remove** clears an item's requests, for tests and
 items that won't get a discussion; nobody is told, and it comes back if someone asks again.
 
 ## Residency
 
-When **residents only** is on, the site checks the signed-in user's saved address
-(Find my reps → Save): state for Massachusetts, `city = 'boston'` and, for a
+When **residents only** is on, the site checks the place the signed-in user remembered on
+this device (Find my reps → Remember on this device): the state, the city and, for a
 district discussion, the council district. Users who do not qualify can read but
 the embed is loaded with voting and writing switched off. This is an honor system
 on the client; someone determined could open the Pol.is conversation directly.
@@ -109,30 +112,29 @@ Treat results as indicative and publish participation counts with them.
 
 ## Privacy rules
 
-- The only user identifier sent to Pol.is is `profiles.polis_xid`, a random UUID
-  created per user, sent only when the user may take part. Never the auth id,
-  email, address or districts.
+- The only user identifier sent to Pol.is is worked out from the account number, the
+  discussion and a secret key (`POLIS_KEY`), and sent only when the user may take part. It
+  is different in each discussion, so Pol.is can't connect them. Never the account
+  number, and never districts.
 - The site builds the Pol.is iframe itself (`PolisDiscussion.tsx`); no Pol.is
-  script runs in our pages, so Pol.is can't read the page or the session stored in
-  localStorage. The frame's address carries `parent_url` (the page's clean URL
+  script runs in our pages, so Pol.is can't read the page; the session is a cookie no
+  script can read. The frame's address carries `parent_url` (the page's clean URL
   without query string or fragment) and `referrer` (the site origin), and the frame
   sends only the origin as its referrer (`referrerpolicy="origin"`).
-- Removing a saved address clears the address fields but keeps the profile row,
-  so the user stays the same Pol.is participant. Deleting the account deletes it.
+- Deleting the account doesn't delete its votes, which are in Pol.is with no name.
 
-Check this after any change to the embed:
+Check this after any change to the embed. With both Workers running locally
+([CONTRIBUTING](../CONTRIBUTING.md#accounts)) and a discussion open in the local database:
 
 ```sh
-npm run db:start && npm run db:reset
-PUBLIC_POLIS_SITE_ID=polis_check PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 \
-  PUBLIC_SUPABASE_ANON_KEY=<local anon key> npm run build
+PUBLIC_POLIS_SITE_ID=polis_check npm run build   # with the local Workers' addresses set
 # serve site/dist at http://localhost:4321/ (404.html for missing paths), then:
-SUPABASE_SERVICE_ROLE_KEY=<local service key> npm run check:polis
+DISCUSSION=<its id> npm run check:polis
 ```
 
-The script opens a discussion signed out and as a signed-in resident, records
-every request the browser makes to pol.is, and fails if any contains the user's
-auth id, email or address, if an xid is sent while signed out, or if the query
+The script opens the discussion signed out and as a signed-in resident, records
+every request the browser makes to pol.is, and fails if any contains the account
+number or the person's town, if an id is sent while signed out, or if the query
 string or fragment of the page leaks into `parent_url`.
 
 ## Exporting results

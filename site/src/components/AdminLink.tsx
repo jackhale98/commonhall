@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { hasStoredSession, isAdmin } from '../lib/auth';
+import { ADMIN_KEY as CACHE_KEY, account, hasStoredSession } from '../lib/auth';
 import { href } from '../lib/paths';
-
-const CACHE_KEY = 'civic.is-admin';
 
 /** A link to the discussions admin page, shown only to signed-in maintainers. */
 export default function AdminLink({ variant = 'link' }: { variant?: 'link' | 'button' }) {
@@ -15,8 +13,9 @@ export default function AdminLink({ variant = 'link' }: { variant?: 'link' | 'bu
     } catch {
       // No session storage: ask every time.
     }
-    isAdmin()
-      .then((yes) => {
+    account()
+      .then((who) => {
+        const yes = who?.maintainer === true;
         setShow(yes);
         try {
           sessionStorage.setItem(CACHE_KEY, yes ? '1' : '0');

@@ -6,9 +6,10 @@ This guide covers two changes that can be made separately or together:
   `https://jackhale98.github.io/opencongress/`.
 - **B. Renaming the GitHub repository** (`jackhale98/opencongress` → a new name).
 
-Nothing in the code needs to change for either: the site build reads its address
-and base path from GitHub Pages at build time, and sign-in links are built from
-the address the visitor is on. Everything below is settings, done in order.
+Nothing in the site's code needs to change for either: the site build reads its address
+and base path from GitHub Pages at build time, and links are built from
+the address the visitor is on. Accounts are the exception: the two Workers name the site
+they answer, and passkeys belong to one domain (A3). The rest is settings, done in order.
 
 **Status (October 2026):** the site moved to `https://commonhall.org/` and the
 project was renamed CommonHall; the repository becomes `jackhale98/commonhall`. The
@@ -51,11 +52,11 @@ follows it.
       [Background jobs](#background-jobs-during-the-change)), but write down the
       latest run so you can confirm the chain continued.
 - [ ] **Have access ready:** your domain registrar's DNS settings, the GitHub repo's
-      Settings (admin), the Supabase dashboard (Authentication and Edge Functions),
-      and your email (SMTP) provider if you want sign-in mail sent from the new domain.
-- [ ] **Know the current values** (for rollback): Supabase → Authentication → URL
-      Configuration (Site URL, Redirect URLs) and Edge Functions → Secrets →
-      `SITE_ORIGINS`.
+      Settings (admin), the Supabase dashboard (Edge Functions) and the
+      Cloudflare dashboard.
+- [ ] **Know the current values** (for rollback): Supabase → Edge Functions →
+      Secrets → `SITE_ORIGINS`, and `SITE_ORIGIN` and `RP_ID` in
+      `workers/*/wrangler.toml`.
 
 ## A. Custom domain
 
@@ -95,26 +96,15 @@ domain**, add the TXT record it shows, then **Verify**.
 From now on, `https://jackhale98.github.io/opencongress/...` redirects to the same
 page on the new domain, so existing links keep working.
 
-### A3. Supabase
+### A3. Supabase and Cloudflare
 
-1. **Authentication → URL Configuration**
-   - **Site URL:** `https://<your-domain>/`
-   - **Redirect URLs:** add `https://<your-domain>/account/`. **Keep** the old
-     `https://jackhale98.github.io/opencongress/account/` for at least two weeks:
-     sign-in emails already sent point there, and GitHub forwards them.
+1. **`workers/data/wrangler.toml` and `workers/accounts/wrangler.toml`:** change `SITE_ORIGIN`,
+   `RP_ID` and the two `routes`, and push. A passkey belongs to its domain, so a new `RP_ID`
+   makes every existing one useless (see [What visitors notice](#what-visitors-notice)).
 2. **Edge Functions → Secrets → `SITE_ORIGINS`:** add the new origin, keeping the
    old one, e.g. `https://jackhale98.github.io,https://<your-domain>`. Without it,
-   Find my reps, account deletion and loading older bills on demand fail on the
+   Find my reps and loading older bills on demand fail on the
    new domain with a cross-origin error. (Origins have no path: no `/opencongress/`, no trailing slash.)
-3. **Email (optional):** to send sign-in mail from the new domain, verify it with
-   your SMTP provider (SPF and DKIM records; see
-   [Email for sign-in](deployment.md#email-for-sign-in-smtp)) and change the sender
-   address under Authentication → Emails → SMTP Settings. Not required: mail keeps
-   working from the current sender.
-4. **Passkeys (if on):** set the WebAuthn relying party **ID** to the new domain and
-   its **origins** to `https://<your-domain>` (Authentication → Sign In / Providers →
-   Passkeys). A passkey is tied to the domain it was made on, so existing ones stop
-   working; people sign in by email and add a new one.
 
 Nothing else in Supabase depends on the site's address: the database, scheduled
 jobs, function code and API keys are unchanged.
@@ -135,10 +125,11 @@ through the redirect but should show the real address.
 ### What visitors notice
 
 - Old links redirect to the new domain.
-- **Everyone signs in again once.** Browsers keep sign-ins, the theme choice and the
-  anonymous "I asked for a discussion" marker per address. Passkeys made on the old
-  domain no longer work; people add new ones after signing in by email. Accounts, follows, saved
-  addresses and feeds are in the database and are unaffected.
+- **Passkeys made on the old domain stop working.** People get back in with their recovery
+  code and add a new passkey; someone without the code starts a new account. Say so on the
+  site well before the move.
+- Browsers keep the theme choice, the districts under Find my reps and the "I asked for a
+  discussion" marks per address, so those start again too.
 - Someone who asked for a discussion while signed out can ask once more on the new
   domain (a small bump in that item's request count).
 
@@ -159,10 +150,7 @@ through the redirect but should show the real address.
 1. Repo → **Settings → General → Repository name** → **Rename**.
 2. **Run Actions → Deploy site.** With a custom domain this only refreshes the build.
    Without one, it is required at once: the live build points at the old path.
-3. **Without a custom domain only:** Supabase → Authentication → URL Configuration:
-   set **Site URL** to `https://jackhale98.github.io/<new-name>/` and add
-   `https://jackhale98.github.io/<new-name>/account/` to Redirect URLs (keep the old
-   one for a while). `SITE_ORIGINS` stays the same (the origin has no path).
+3. `SITE_ORIGINS` and the Workers' `SITE_ORIGIN` stay the same: an origin has no path.
 
 ### B3. Clones and tools
 
@@ -177,8 +165,7 @@ Replace the old name in: the footer's "Source code" link
 (`site/src/layouts/Base.astro`), the user agent sent to data providers
 (`packages/congress-client/src/http.ts`, so providers can find the project), and,
 if still on `github.io`, the README links. Local-only defaults that use
-`/opencongress/` as a path (`supabase/config.toml` redirect URL,
-`scripts/check-polis-privacy.ts`, `docs/discussions.md`) can be updated for tidiness;
+`/opencongress/` as a path (`supabase/config.toml`) can be updated for tidiness;
 they do not affect the live site.
 
 ## Background jobs during the change
@@ -224,7 +211,7 @@ Run these on the new address (custom domain) or the new path (rename on `github.
    `/committees/`, a Boston council matter.
 3. An old link (`https://jackhale98.github.io/opencongress/bills/`) lands on the same
    page at the new address (custom domain only).
-4. **Sign in** with your email: the link in the email opens `/account/` signed in.
+4. **Create an account**, sign out and sign in again with its passkey.
 5. **Find my reps** with a full street address shows representatives (no
    cross-origin error).
 6. A discussion page loads its poll, and you can vote.
@@ -238,9 +225,8 @@ Run these on the new address (custom domain) or the new path (rename on `github.
 ## Undoing a change
 
 - **Custom domain:** Settings → Pages → remove the custom domain, then run Deploy
-  site. The site returns to `jackhale98.github.io/opencongress/`. Restore the
-  Supabase Site URL; keep both redirect URLs and both `SITE_ORIGINS` until things
-  settle.
+  site. The site returns to `jackhale98.github.io/opencongress/`. Keep both
+  `SITE_ORIGINS` until things settle, and put back `SITE_ORIGIN` and `RP_ID`.
 - **Rename:** rename the repository back to the old name (only possible if nobody has
   created a repository with that name meanwhile), then run Deploy site. If the chain
   of backfill runs stopped, start it again as described above.
@@ -252,9 +238,8 @@ Run these on the new address (custom domain) or the new path (rename on `github.
 | DNS records | Registrar | Yes | No |
 | Pages custom domain, HTTPS | GitHub → Settings → Pages | Yes | No |
 | Site build path and canonical URLs | Set by Deploy site from Pages | Rebuild | Rebuild |
-| Auth Site URL, Redirect URLs | Supabase → Authentication → URL Configuration | Yes | Only on `github.io` |
+| `SITE_ORIGIN`, `RP_ID`, `routes` | `workers/*/wrangler.toml` | Yes | No |
 | `SITE_ORIGINS` | Supabase → Edge Functions → Secrets | Add new origin | No |
-| SMTP sender | Supabase → Authentication → Emails → SMTP | Optional | No |
 | Pol.is | Pol.is → Integrate | Usually no | No |
 | Secrets and variables | GitHub → Settings | No | No (they move) |
 | Scheduled syncs (pg_cron) | Supabase | No | No |

@@ -6,7 +6,7 @@ import { formatMoney } from '../lib/finance';
 import { formatDate, partyLetter } from '../lib/format';
 import type { MyArea } from '../lib/my-area';
 import { cityHref, href, localOfficialHref, memberHref, stateLegislatorHref, voteHref } from '../lib/paths';
-import { repsFromProfile, type Result } from '../lib/reps';
+import { repsFromArea, type Result } from '../lib/reps';
 import { memberVotes } from '../lib/congress-data';
 import { select } from '../lib/rest';
 import { groupVotes, lastName, type RepVoteGroup, type RepVoteRow } from '../lib/rep-votes';
@@ -20,8 +20,8 @@ const role = (chamber: string | null) =>
   chamber === 'senate' ? 'Senator' : chamber === 'upper' ? 'State senator' : chamber === 'lower' ? 'State rep.' : '';
 
 /**
- * The home page for a visitor whose districts are saved (to their account or on this
- * device): their representatives, how their members of Congress voted lately and
+ * The home page for a visitor whose districts are remembered on this
+ * device: their representatives, how their members of Congress voted lately and
  * their city. Nothing otherwise; the page shows Find my reps instead (hidden by CSS
  * once an area is known, see html[data-area]).
  */
@@ -33,7 +33,7 @@ export default function YourArea() {
 
   useEffect(() => {
     (async () => {
-      const a = await savedDistricts();
+      const a = savedDistricts();
       if (!a?.state) return;
       document.documentElement.dataset.area = '';
       setArea(a);
@@ -47,7 +47,7 @@ export default function YourArea() {
       })
         .then((rows) => setMoney(districtSpending(rows, state, a.congressional_district)))
         .catch(() => undefined);
-      const r = await repsFromProfile({ ...a, address_label: a.label });
+      const r = await repsFromArea(a);
       setReps(r);
       const names = new Map((r?.federal ?? []).map((m) => [m.bioguide_id, lastName(m.name)]));
       if (!names.size) return setVotes([]);
@@ -65,7 +65,7 @@ export default function YourArea() {
     <section class="your-area" aria-labelledby="your-area-h">
       <h2 id="your-area-h">Your government</h2>
       <p class="small muted ya-where">
-        {area.label ? `For ${area.label}` : 'For your saved districts'} · <a href={href('reps/')}>Change</a>
+        {area.label ? `For ${area.label}` : 'For your districts'} · <a href={href('reps/')}>Change</a>
       </p>
 
       <div class="ya-grid">

@@ -2893,8 +2893,6 @@ status page's `data_status` and `data_coverage`.
 
 ## 150. Accounts, follows, the feed and discussions leave Supabase
 
-**In two steps:** the Workers first, then the site, once they are seen to work.
-
 The last thing visitors used Supabase for, and the switch §143 planned: the site signs people in
 through the accounts Worker, and discussions live with the data Worker. Supabase keeps the sync
 jobs, `data_status`, `data_coverage` and the two functions pages call (address lookups and

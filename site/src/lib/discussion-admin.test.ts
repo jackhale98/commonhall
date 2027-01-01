@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jurisdictionOf, saveProblem, suggestId, targetFromLink } from './discussion-admin';
+import { jurisdictionOf, suggestId, targetFromLink } from './discussion-admin';
 import { targetHref } from './discussions';
 import { stateBillHref } from './paths';
 
@@ -56,10 +56,5 @@ describe('the discussions admin page', () => {
     expect(suggestId('?')).toBe('');
     for (const t of ['x'.repeat(200), 'Should we?', 'A B'])
       expect(suggestId(t)).toMatch(/^([a-z0-9][a-z0-9-]{2,59})?$/);
-  });
-
-  it('explains a refused save in plain words', () => {
-    expect(saveProblem({ code: '23505', message: 'duplicate key value' })).toMatch(/taken/);
-    expect(saveProblem({ code: '42501' })).toMatch(/Sign in/);
   });
 });

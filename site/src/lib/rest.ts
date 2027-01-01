@@ -1,7 +1,6 @@
 /**
- * Minimal read-only client for the site's tables, used at build time and by public islands:
- * public data from the data Worker, discussions from Supabase. Public pages avoid
- * supabase-js to stay small; it is loaded only for auth.
+ * Reads for the site's build and its islands: tables from the data Worker, and the few
+ * functions still in Supabase (data status and coverage), which stay until the syncs move.
  */
 import { SUPABASE_ANON_KEY, SUPABASE_URL, hasSupabase } from './config';
 import { get, hasDataWorker } from './data-worker';
@@ -45,41 +44,19 @@ async function check(response: Response): Promise<Response> {
 }
 
 /**
- * At build time, retry a request the database timed out or briefly failed (a 5xx,
- * e.g. a statement timeout while the syncs are busy) twice before failing the build.
- * In the browser a failed request fails at once; the page shows its fallback.
- */
-async function fetchRows(input: string, init: RequestInit): Promise<Response> {
-  const attempts = import.meta.env.SSR ? 3 : 1;
-  for (let i = 1; ; i++) {
-    const response = await fetch(input, init);
-    if (response.status < 500 || i >= attempts) return response;
-    await new Promise((r) => setTimeout(r, 2000 * i));
-  }
-}
-
-/** Tables still read from Supabase: what people write, and lists made from it. */
-const IN_SUPABASE = new Set(['discussions', 'followed_targets', 'local_matters_prerender']);
-
-/**
- * GET rows from a table or view. Public data comes from the data Worker, which takes the
- * same filters (docs/decisions.md §149). Pass filters as params, e.g. `{ id: 'eq.119-hr-1' }`.
+ * GET rows from a table or view of the data Worker (docs/decisions.md §149). Pass filters as
+ * params, e.g. `{ id: 'eq.119-hr-1' }`.
  */
 export async function select<T>(table: string, params: Params = {}): Promise<T[]> {
-  if (!IN_SUPABASE.has(table)) {
-    if (!hasDataWorker) return [];
-    const answer = await get<{ rows: T[] }>(`/v1/t/${table}`, params);
-    if (!answer) throw new Error(`The data Worker has no table ${table}`);
-    return answer.rows;
-  }
-  if (!hasSupabase) return [];
-  const response = await check(await fetchRows(url(table, params), { headers: headers() }));
-  return (await response.json()) as T[];
+  if (!hasDataWorker) return [];
+  const answer = await get<{ rows: T[] }>(`/v1/t/${table}`, params);
+  if (!answer) throw new Error(`The data Worker has no table ${table}`);
+  return answer.rows;
 }
 
-/** Fetch every row, page by page (Supabase caps responses at 1,000 rows, the data Worker at 5,000). */
+/** Fetch every row, page by page (an answer holds at most 5,000). */
 export async function selectAll<T>(table: string, params: Params = {}): Promise<T[]> {
-  const pageSize = IN_SUPABASE.has(table) ? 1000 : 5000;
+  const pageSize = 5000;
   const out: T[] = [];
   for (let offset = 0; ; offset += pageSize) {
     const page = await select<T>(table, { ...params, limit: pageSize, offset });

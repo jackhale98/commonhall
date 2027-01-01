@@ -78,8 +78,10 @@ jobs:
           # Public values (repository variables, not secrets): safe in the browser because RLS is on for every table.
           PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}
           PUBLIC_SUPABASE_ANON_KEY: ${{ vars.PUBLIC_SUPABASE_ANON_KEY }}
-          # The data Worker that holds state bills (workers/data). A fork reads its own, not ours.
+          # The data Worker with the public data (workers/data). A fork reads its own, not ours.
           PUBLIC_STATE_DATA_URL: ${{ vars.PUBLIC_STATE_DATA_URL || (github.repository == 'jackhale98/commonhall' && 'https://data.commonhall.org') || '' }}
+          # The accounts Worker (workers/accounts): sign-in and follows. A fork's own, or none.
+          PUBLIC_ACCOUNTS_URL: ${{ vars.PUBLIC_ACCOUNTS_URL || (github.repository == 'jackhale98/commonhall' && 'https://accounts.commonhall.org') || '' }}
           PUBLIC_SITE_NAME: ${{ vars.PUBLIC_SITE_NAME }}
           # Pol.is site id for discussions (public; from the Pol.is admin integrate page).
           PUBLIC_POLIS_SITE_ID: ${{ vars.PUBLIC_POLIS_SITE_ID }}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseBillId } from '@civic/congress-client/ids';
-import { getClient, hasStoredSession } from '../lib/auth';
+import { hasStoredSession } from '../lib/auth';
+import { lastSeen, loadFeed, markSeen, newEntries, type Seen, type Show } from '../lib/feed';
 import { formatDate } from '../lib/format';
 import {
   billHref,
@@ -18,10 +18,10 @@ import {
   voteHref,
 } from '../lib/paths';
 import { inList, select } from '../lib/rest';
-import { LEVELS, legislatorFilter, type Level } from '../lib/feed-filters';
-import { FEED_COLUMNS, addPage, feedDate } from '../lib/feed-page';
+import { LEVELS, type Level } from '../lib/feed-filters';
+import { addPage, feedDate, type FeedEntry } from '../lib/feed-page';
 import { latestOnly } from '../lib/latest';
-import { voteSubject } from '../lib/vote-subject';
+import { shortQuestion, voteSubject } from '../lib/vote-subject';
 import FollowPitch from './FollowPitch';
 import Loader from './Loader';
 import MemberPhoto from './MemberPhoto';
@@ -32,8 +32,7 @@ interface Person {
   bioguideId?: string;
 }
 
-export interface FeedItem {
-  id: number;
+export interface FeedItem extends FeedEntry {
   target_type:
     | 'bill'
     | 'member'
@@ -45,15 +44,7 @@ export interface FeedItem {
     | 'executive_order'
     | 'scotus_case'
     | 'capital_project';
-  target_id: string;
   kind: 'action' | 'vote' | 'cosponsor' | 'new_bill' | 'new_item' | 'discussion_opened';
-  member_type: string | null;
-  member_id: string | null;
-  occurred_at: string;
-  summary: string;
-  payload: Record<string, unknown>;
-  reason: 'target' | 'legislator';
-  unread: boolean;
 }
 
 const KIND_LABELS: Record<FeedItem['kind'], string> = {
@@ -87,9 +78,11 @@ const POSITION: Record<string, string> = {
 
 /** A vote's question without the "Name voted no:" lead the summary carries. */
 const question = (item: FeedItem) =>
-  typeof item.payload.question === 'string' && item.payload.question
-    ? item.payload.question
-    : item.summary.replace(/^.*? voted [a-z ]+?: /, '');
+  shortQuestion(
+    typeof item.payload.question === 'string' && item.payload.question
+      ? item.payload.question
+      : item.summary.replace(/^.*? voted [a-z ]+?: /, ''),
+  );
 
 export function targetLink(item: Pick<FeedItem, 'target_type' | 'target_id' | 'payload'>): string | null {
   if (typeof item.payload.discussion_id === 'string') return discussionHref(item.payload.discussion_id);
@@ -121,7 +114,7 @@ export default function FeedView({ compact = false }: Props) {
   const [items, setItems] = useState<FeedItem[]>([]);
   // People named in the feed (members of Congress, state legislators, councilors), keyed by their id.
   const [people, setPeople] = useState<Map<string, Person>>(new Map());
-  const [filter, setFilter] = useState<'' | 'bill' | 'member' | 'state' | 'local'>('');
+  const [filter, setFilter] = useState<Show>('');
   // Within Legislators: members of Congress, state legislators or city councilors.
   const [level, setLevel] = useState<Level>('');
   const [more, setMore] = useState(false);
@@ -131,21 +124,13 @@ export default function FeedView({ compact = false }: Props) {
   const requests = useRef(latestOnly()).current;
   const [follows, setFollows] = useState<number | null>(null);
 
-  async function load(client: SupabaseClient, offset: number) {
-    let query = client
-      .from('feed')
-      .select(FEED_COLUMNS)
-      .order('occurred_at', { ascending: false })
-      .order('id', { ascending: false })
-      .range(offset, offset + (compact ? 5 : PAGE) - 1);
-    if (filter === 'bill') query = query.eq('target_type', 'bill');
-    if (filter === 'member') query = query.or(legislatorFilter(level));
-    // Legislators at each level are under Legislators; these are the bills and matters.
-    if (filter === 'state') query = query.eq('target_type', 'state_bill');
-    if (filter === 'local') query = query.eq('target_type', 'local_matter');
-    const { data, error } = await query;
-    if (error) throw error;
-    const rows = (data ?? []) as unknown as FeedItem[];
+  // What was there at the last visit: the "New" markers stay until the page is left.
+  const seen = useRef<Seen | null>(null);
+
+  async function load(from: number) {
+    const page = await loadFeed({ show: filter, level, offset: from, limit: compact ? 6 : PAGE });
+    if (!page) return null;
+    const rows = page.items as FeedItem[];
     // Names and photos for the people the entries mention: one small query per kind.
     const want = (type: string) => [
       ...new Set(
@@ -175,7 +160,7 @@ export default function FeedView({ compact = false }: Props) {
       ]).catch(() => [])
     ).flat();
     if (found.length) setPeople((prev) => new Map([...prev, ...found]));
-    return rows;
+    return { ...page, rows };
   }
 
   useEffect(() => {
@@ -186,25 +171,16 @@ export default function FeedView({ compact = false }: Props) {
     const isLatest = requests.next();
     setLoadingMore('');
     (async () => {
-      const client = await getClient();
-      const { data } = await client.auth.getSession();
-      if (!data.session) return setState('signed-out');
-      const rows = await load(client, 0);
+      const page = await load(0);
       if (!isLatest()) return;
-      offset.current = rows.length;
-      setItems(rows);
-      setMore(!compact && rows.length === PAGE);
+      if (!page) return setState('signed-out');
+      seen.current ??= lastSeen();
+      offset.current = page.rows.length;
+      setItems(page.rows);
+      setMore(!compact && page.more);
+      setFollows(page.follows);
       setState('ready');
-      if (rows.length === 0) {
-        const { count } = await client.from('follows').select('target_id', { count: 'exact', head: true });
-        setFollows(count ?? 0);
-      }
-      if (!compact) {
-        // Viewing the full feed marks everything read (the unread markers stay until reload).
-        await client
-          .from('feed_reads')
-          .upsert({ user_id: data.session.user.id, last_seen_at: new Date().toISOString() });
-      }
+      if (!compact && filter === '') markSeen(page.rows);
     })().catch(() => isLatest() && setState('error'));
   }, [filter, level]);
 
@@ -213,12 +189,13 @@ export default function FeedView({ compact = false }: Props) {
     const isLatest = requests.next();
     setLoadingMore('busy');
     try {
-      const rows = await load(await getClient(), offset.current);
+      const page = await load(offset.current);
       // Another filter was chosen meanwhile: these rows aren't for it.
       if (!isLatest()) return;
-      offset.current += rows.length;
-      setItems((prev) => addPage(prev, rows));
-      setMore(rows.length === PAGE);
+      if (!page) return setState('signed-out');
+      offset.current += page.rows.length;
+      setItems((prev) => addPage(prev, page.rows));
+      setMore(page.more);
       setLoadingMore('');
     } catch {
       if (isLatest()) setLoadingMore('failed');
@@ -231,7 +208,8 @@ export default function FeedView({ compact = false }: Props) {
   }
   if (state === 'error') return <p class="notice error">Couldn’t load your feed. Please try again.</p>;
 
-  const unread = items.filter((i) => i.unread).length;
+  const fresh = new Set(newEntries(items, seen.current).map((i) => i.key));
+  const unread = fresh.size;
 
   return (
     <section aria-labelledby="feed-h" class={compact ? 'home-feed' : undefined}>
@@ -280,7 +258,7 @@ export default function FeedView({ compact = false }: Props) {
               <a href={href('members/')}>member</a>.
             </>
           ) : (
-            'Nothing new yet. Updates appear here within the hour after Congress acts.'
+            'Nothing yet. Updates appear here within about an hour of an action or vote.'
           )}
         </p>
       ) : (
@@ -305,7 +283,7 @@ export default function FeedView({ compact = false }: Props) {
                 ? parseBillId(item.payload.bill_id)
                 : null;
             return (
-              <li class={`feed-card${item.unread ? ' unread' : ''}`}>
+              <li class={`feed-card${fresh.has(item.key) ? ' unread' : ''}`}>
                 <div class="feed-avatar">
                   {person ? (
                     <MemberPhoto name={person.name} url={person.photo_url} bioguideId={person.bioguideId} size={44} />
@@ -323,7 +301,7 @@ export default function FeedView({ compact = false }: Props) {
                     )}
                     {chamber && <span>{chamber}</span>}
                     <time datetime={item.occurred_at}>{formatDate(feedDate(item))}</time>
-                    {item.unread && <span class="badge">New</span>}
+                    {fresh.has(item.key) && <span class="badge">New</span>}
                   </p>
                   {isVote ? (
                     <>

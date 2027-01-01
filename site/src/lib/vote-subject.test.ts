@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { voteSubject } from './vote-subject';
+import { shortQuestion, voteSubject } from './vote-subject';
 
 describe('voteSubject', () => {
   it("prefers the bill's short title", () => {
@@ -39,5 +39,14 @@ describe('voteSubject', () => {
     expect(voteSubject({ title: 'Booker Amdt. No. 6835', question: 'On the Amendment S.Amdt. 6835' })).toBe(
       'Booker Amdt. No. 6835',
     );
+  });
+});
+
+describe('shortQuestion', () => {
+  it('counts the nominations in a long list, and leaves a short one alone', () => {
+    expect(shortQuestion('On the Nomination PN1479-14 and PN1430-8 and PN1273-2 and PN1479-13')).toBe(
+      'On the Nomination of 4 nominees at once',
+    );
+    expect(shortQuestion('On the Nomination PN1429-2')).toBe('On the Nomination PN1429-2');
   });
 });

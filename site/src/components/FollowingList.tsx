@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { parseBillId } from '@civic/congress-client/ids';
-import { getClient, hasStoredSession, unfollow } from '../lib/auth';
+import { account, unfollow } from '../lib/auth';
 import { matterLabel } from '../lib/cities';
 import { billsByIds } from '../lib/congress-data';
 import { billDisplayTitle, billNumberLabel } from '../lib/format';
@@ -22,7 +22,6 @@ import Loader from './Loader';
 interface Follow {
   target_type: 'bill' | 'member' | 'state_bill' | 'state_legislator' | 'local_matter' | 'local_official' | 'discussion';
   target_id: string;
-  created_at: string;
 }
 
 interface BillRef {
@@ -77,19 +76,15 @@ const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((r) => [r
 export default function FollowingList() {
   const [state, setState] = useState<'loading' | 'signed-out' | 'ready' | 'error'>('loading');
   const [rows, setRows] = useState<Row[]>([]);
+  const [failed, setFailed] = useState('');
 
   useEffect(() => {
-    if (!hasStoredSession()) return setState('signed-out');
     (async () => {
-      const client = await getClient();
-      const { data: session } = await client.auth.getSession();
-      if (!session.session) return setState('signed-out');
-      const { data, error } = await client
-        .from('follows')
-        .select('target_type,target_id,created_at')
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      const follows = (data ?? []) as Follow[];
+      const who = await account();
+      if (!who) return setState('signed-out');
+      const follows = who.follows
+        .filter((f): f is typeof f & { type: Follow['target_type'] } => GROUPS.some((g) => g.type === f.type))
+        .map((f): Follow => ({ target_type: f.type, target_id: f.id }));
       const ids = (type: Follow['target_type']) =>
         follows.filter((f) => f.target_type === type).map((f) => f.target_id);
       type Named = { id: string; [k: string]: unknown };
@@ -106,7 +101,7 @@ export default function FollowingList() {
       const [matters, officials, discussions, members, legislators, bills, stateBills] = await Promise.all([
         named<Named>('local_matters', 'id,file_number,matter_id,title', 'local_matter').then(byId),
         named<Named>('local_officials', 'id,name,seat', 'local_official').then(byId),
-        named<Named>('discussions', 'id,title,status', 'discussion').then(byId),
+        named<Named>('published_discussions', 'id,title,status', 'discussion').then(byId),
         named<MemberRef>('members', 'bioguide_id,name,party,state', 'member', 'bioguide_id'),
         named<LegislatorRef>(
           'state_legislators',
@@ -190,7 +185,12 @@ export default function FollowingList() {
   }, []);
 
   async function remove(row: Row) {
-    await unfollow(row.target_type, row.target_id);
+    setFailed('');
+    try {
+      await unfollow(row.target_type, row.target_id);
+    } catch {
+      return setFailed(`${row.label} is still on your list: that didn’t go through. Please try again.`);
+    }
     setRows((prev) => prev.filter((r) => !(r.target_type === row.target_type && r.target_id === row.target_id)));
   }
 
@@ -210,8 +210,16 @@ export default function FollowingList() {
 
   return (
     <div>
+      {failed && (
+        <p class="notice error" role="alert">
+          {failed}
+        </p>
+      )}
       {GROUPS.map((group) => {
-        const list = rows.filter((r) => r.target_type === group.type);
+        // By name: when each was followed isn’t kept.
+        const list = rows
+          .filter((r) => r.target_type === group.type)
+          .sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
         if (list.length === 0) return null;
         return (
           <section aria-labelledby={`g-${group.type}`}>

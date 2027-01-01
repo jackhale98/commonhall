@@ -40,5 +40,16 @@ export async function get<T>(path: string, params: Query = {}): Promise<T | null
   }
 }
 
+/** POST JSON from a page: a question too long or too personal for an address, or something to note. */
+export async function post<T>(path: string, body: object): Promise<T> {
+  const response = await fetch(`${STATE_DATA_URL.replace(/\/$/, '')}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new DataWorkerError(response.status, `Data Worker ${response.status} (${path})`);
+  return (await response.json()) as T;
+}
+
 export const rows = async <T>(path: string, params?: Query): Promise<T[]> =>
   hasDataWorker ? ((await get<{ rows: T[] }>(path, params))?.rows ?? []) : [];

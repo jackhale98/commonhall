@@ -1,21 +1,21 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { accountUrl, getClient, getSession, isAdmin } from '../lib/auth';
+import { AccountError, account, accountUrl, call, isFramed } from '../lib/auth';
 import { CITIES, CITY_LIST } from '../lib/cities';
-import { OPEN_PARTICIPATION, hasSupabase } from '../lib/config';
+import { OPEN_PARTICIPATION } from '../lib/config';
 import {
   findStateBill,
   jurisdictionOf,
   namesOf,
-  saveProblem,
   suggestId,
   targetFromLink,
   targetKey,
   type Named,
   type Target,
 } from '../lib/discussion-admin';
-import { DISCUSSION_COLUMNS, closesAt, easternDay, jurisdictionLabel, opensAt, targetHref } from '../lib/discussions';
+import { closesAt, easternDay, jurisdictionLabel, opensAt, targetHref } from '../lib/discussions';
 import { count, formatDate, stateName } from '../lib/format';
+import { accountMessage, confirmed, isCancel } from '../lib/passkeys';
 import { discussionHref, href } from '../lib/paths';
 import { DISCUSSION_STATES } from '../lib/states';
 import type { Discussion, DiscussionTargetType } from '../lib/types';
@@ -25,10 +25,12 @@ interface RequestRow {
   target_type: DiscussionTargetType;
   target_id: string;
   requests: number;
-  latest: string;
+  /** When the newest was made, in Unix seconds. */
+  latest: number;
 }
 
 type Draft = Omit<Discussion, 'created_at'>;
+type Listed = Discussion & { followers: number };
 
 const EMPTY: Draft = {
   id: '',
@@ -102,12 +104,11 @@ function Confirm(props: {
   );
 }
 
-/** Maintainers create, open, close and delete discussions here. RLS enforces who may write. */
+/** Maintainers create, open, close and delete discussions here. The accounts Worker checks who may write. */
 export default function AdminDiscussions() {
   const [state, setState] = useState<'loading' | 'signed-out' | 'denied' | 'ready' | 'error'>('loading');
-  const [rows, setRows] = useState<Discussion[]>([]);
+  const [rows, setRows] = useState<Listed[]>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
-  const [followers, setFollowers] = useState<Map<string, number> | null>(null);
   const [names, setNames] = useState<Map<string, Named>>(new Map());
   // The form is shut until it is asked for. `editing` is the id being changed, null for a new one.
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -118,27 +119,11 @@ export default function AdminDiscussions() {
   const status = useRef<HTMLParagraphElement>(null);
 
   const refresh = async () => {
-    const client = await getClient();
-    const [list, summary, follows] = await Promise.all([
-      client.from('discussions').select(DISCUSSION_COLUMNS).order('created_at', { ascending: false }),
-      client.rpc('discussion_request_summary'),
-      client.rpc('discussion_follower_counts'),
-    ]);
-    if (list.error) throw list.error;
-    const discussions = (list.data ?? []) as Discussion[];
-    const asked = (summary.data ?? []) as RequestRow[];
+    const { discussions, requests: asked } = await call<{ discussions: Listed[]; requests: RequestRow[] }>(
+      'admin/discussions',
+    );
     setRows(discussions);
     setRequests(asked);
-    setFollowers(
-      follows.error
-        ? null
-        : new Map(
-            ((follows.data ?? []) as { discussion_id: string; followers: number }[]).map((f) => [
-              f.discussion_id,
-              f.followers,
-            ]),
-          ),
-    );
     const targets = [
       ...discussions.map(targetOf).filter((t): t is Target => t !== null),
       ...asked.map((r) => ({ type: r.target_type, id: r.target_id })),
@@ -148,10 +133,11 @@ export default function AdminDiscussions() {
   };
 
   useEffect(() => {
-    if (!hasSupabase) return setState('denied');
+    if (isFramed()) return setState('denied');
     (async () => {
-      if (!(await getSession())) return setState('signed-out');
-      if (!(await isAdmin())) return setState('denied');
+      const who = await account();
+      if (!who) return setState('signed-out');
+      if (!who.maintainer) return setState('denied');
       await refresh();
       setState('ready');
     })().catch(() => setState('error'));
@@ -177,45 +163,43 @@ export default function AdminDiscussions() {
     });
   };
 
-  /** Run one change, then reload the lists. RLS drops a change quietly, so count what came back. */
-  const change = async (
-    work: (client: Awaited<ReturnType<typeof getClient>>) => PromiseLike<{ data: unknown; error: unknown }>,
-    done: string,
-  ): Promise<boolean> => {
+  /** Run one change, asking for the passkey again when it's been a while, then reload the lists. */
+  const change = async (path: string, body: object, done: string): Promise<boolean> => {
     setBusy(true);
     setMessage(null);
     try {
-      const { data, error } = await work(await getClient());
-      if (error) {
-        say(saveProblem(error as { code?: string; message?: string }), true);
-        return false;
-      }
-      if (!Array.isArray(data) || data.length === 0) {
-        say('Nothing changed. It may already be gone, or you may need to sign in again.', true);
-        await refresh().catch(() => undefined);
-        return false;
-      }
+      await confirmed(() => call(`admin/${path}`, body));
       setAsking(null);
       await refresh().catch(() => undefined);
       say(done);
       return true;
-    } catch {
-      say('That didn’t go through. Check your connection and try again.', true);
+    } catch (error) {
+      if (isCancel(error)) say('Nothing changed: it needs your passkey.');
+      else {
+        say(accountMessage(error), true);
+        // It may be gone, or changed in another tab.
+        if (error instanceof AccountError && error.status === 400) await refresh().catch(() => undefined);
+      }
       return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const setStatus = (d: Discussion, next: Discussion['status']) =>
+  /** The fields a maintainer writes, without what the list adds. */
+  const written = ({ followers: _f, created_at: _c, ...d }: Listed): Draft => d;
+
+  const setStatus = (d: Listed, next: Discussion['status']) =>
     change(
-      (client) => client.from('discussions').update({ status: next }).eq('id', d.id).select('id'),
+      'discussions',
+      { create: false, discussion: { ...written(d), status: next } },
       next === 'open' ? `“${d.title}” is open.` : `“${d.title}” is closed. The results stay readable.`,
     );
 
-  const remove = (d: Discussion) =>
+  const remove = (d: Listed) =>
     change(
-      (client) => client.from('discussions').delete().eq('id', d.id).select('id'),
+      'discussions/delete',
+      { id: d.id },
       `Deleted “${d.title}”. ${
         d.status === 'draft'
           ? 'Nobody else had seen it.'
@@ -228,14 +212,8 @@ export default function AdminDiscussions() {
   /** Clear the requests for one item, up to the newest one shown here. */
   const clearRequests = (r: RequestRow) =>
     change(
-      (client) =>
-        client
-          .rpc('clear_discussion_requests', {
-            p_target_type: r.target_type,
-            p_target_id: r.target_id,
-            p_until: r.latest,
-          })
-          .then(({ data, error }) => ({ data: data ? [data] : [], error })),
+      'requests/clear',
+      { type: r.target_type, id: r.target_id, until: r.latest },
       `Removed ${names.get(targetKey({ type: r.target_type, id: r.target_id }))?.label ?? r.target_id} from the list. It comes back if someone asks again.`,
     );
 
@@ -252,11 +230,11 @@ export default function AdminDiscussions() {
         : EMPTY.jurisdiction,
     });
   };
-  const edit = (d: Discussion) => {
+  const edit = (d: Listed) => {
     setMessage(null);
     setAsking(null);
     setEditing(d.id);
-    setDraft({ ...d });
+    setDraft(written(d));
   };
   const close = () => {
     setDraft(null);
@@ -271,10 +249,8 @@ export default function AdminDiscussions() {
       closes_at: d.closes_at || null,
     };
     const ok = await change(
-      (client) =>
-        editing
-          ? client.from('discussions').update(row).eq('id', editing).select('id')
-          : client.from('discussions').insert(row).select('id'),
+      'discussions',
+      { create: !editing, discussion: row },
       editing
         ? `Saved “${d.title}”.${d.status === 'draft' ? '' : ' The discussion’s own page shows the new wording after the next nightly rebuild.'}`
         : `Saved “${d.title}” as a draft. Set it up in Pol.is, then open it.`,
@@ -287,7 +263,7 @@ export default function AdminDiscussions() {
   const waiting = requests.filter((r) => !byTarget.has(`${r.target_type}:${r.target_id}`));
   const covered = requests
     .map((r) => ({ r, d: byTarget.get(`${r.target_type}:${r.target_id}`) }))
-    .filter((x): x is { r: RequestRow; d: Discussion } => Boolean(x.d));
+    .filter((x): x is { r: RequestRow; d: Listed } => Boolean(x.d));
   const requestCount = (d: Discussion) =>
     requests.find((r) => r.target_type === d.target_type && r.target_id === d.target_id)?.requests ?? 0;
   const itemLink = (t: Target) => {
@@ -300,9 +276,9 @@ export default function AdminDiscussions() {
     );
   };
 
-  const row = (d: Discussion) => {
+  const row = (d: Listed) => {
     const target = targetOf(d);
-    const following = followers?.get(d.id) ?? 0;
+    const following = d.followers;
     const facts = [
       jurisdictionLabel(d),
       `created ${formatDate(d.created_at)}`,
@@ -394,15 +370,11 @@ export default function AdminDiscussions() {
             onNo={() => setAsking(null)}
           >
             <ul class="small">
-              {followers === null ? (
-                <li>Anyone following it stops following it.</li>
-              ) : (
-                following > 0 && (
-                  <li>
-                    {count(following, 'person follows', 'people follow')} it, and will stop following it without being
-                    told.
-                  </li>
-                )
+              {following > 0 && (
+                <li>
+                  {count(following, 'person follows', 'people follow')} it, and will stop following it without being
+                  told.
+                </li>
               )}
               {d.status === 'open' && <li>It is open now. To end it but keep the results, close it instead.</li>}
               <li>
@@ -499,7 +471,7 @@ export default function AdminDiscussions() {
                     <div class="admin-what">
                       <p class="admin-about">{itemLink(t)}</p>
                       <p class="small muted">
-                        {count(r.requests, 'request')} · latest {formatDate(r.latest)}
+                        {count(r.requests, 'request')} · latest {formatDate(new Date(r.latest * 1000).toISOString())}
                       </p>
                     </div>
                     <div class="admin-acts">
@@ -768,7 +740,7 @@ function DiscussionForm(props: {
           />{' '}
           {OPEN_PARTICIPATION
             ? 'Ask that only residents take part (a request on the page, not a check)'
-            : 'Only residents can take part (from the address they saved)'}
+            : 'Only residents can take part (from the address they looked up, on their honor)'}
         </label>
         <div class="field">
           <label for="d-id">Page address</label>

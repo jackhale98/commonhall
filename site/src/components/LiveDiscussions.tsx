@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { DISCUSSION_COLUMNS, hasEnded } from '../lib/discussions';
-import { hasSupabase } from '../lib/config';
+import { hasDataWorker } from '../lib/data-worker';
 import { select } from '../lib/rest';
 import { CITY_LIST } from '../lib/cities';
 import { stateName } from '../lib/format';
@@ -31,10 +31,9 @@ const LEVELS: { key: Jurisdiction; title: string }[] = [
 export function useLiveDiscussions(initial: Discussion[]): Discussion[] {
   const [all, setAll] = useState(initial);
   useEffect(() => {
-    if (!hasSupabase) return;
-    select<Discussion>('discussions', {
+    if (!hasDataWorker) return;
+    select<Discussion>('published_discussions', {
       select: DISCUSSION_COLUMNS,
-      status: 'neq.draft',
       order: 'created_at.desc',
       limit: 200,
     })

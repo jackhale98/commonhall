@@ -21,7 +21,23 @@ No API key is needed to work on the UI. `seed.sql` loads all current members and
 50 real bills; `seed-local.sql` adds Boston City Council data, the council
 districts, Massachusetts legislators and two example discussions. Regenerate them
 with `scripts/make-seed.ts` and `scripts/make-local-seed.ts` (see the header of
-each file). Sign-in emails go to the local mail catcher at http://127.0.0.1:54324.
+each file).
+
+### Accounts
+
+Sign-in, follows, the feed and discussions need both Workers running, and a site built with their
+addresses. Passkeys work on `http://localhost` without a certificate. In each of
+`workers/data` (port 8788) and `workers/accounts` (port 8787):
+
+```sh
+npx wrangler@4.172.1 d1 migrations apply <database name> --local --persist-to ../../.wrangler-local
+npx wrangler@4.172.1 dev --port <port> --persist-to ../../.wrangler-local \
+  --var SITE_ORIGIN:http://localhost:4321 --var RP_ID:localhost \
+  --var POLIS_KEY:any-32-characters-will-do-locally-1
+```
+
+Then `PUBLIC_STATE_DATA_URL=http://localhost:8788 PUBLIC_ACCOUNTS_URL=http://localhost:8787` for the
+site. The local data Worker starts empty, and a build refuses to run without bills, so load some first.
 
 ### Running sync jobs locally
 

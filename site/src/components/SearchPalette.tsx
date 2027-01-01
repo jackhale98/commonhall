@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { billLabel } from '@civic/congress-client/ids';
-import { DEMO, hasSupabase } from '../lib/config';
+import { DEMO } from '../lib/config';
+import { hasDataWorker } from '../lib/data-worker';
 import { findBills } from '../lib/congress-data';
 import { select } from '../lib/rest';
 import { stateName } from '../lib/format';
@@ -117,7 +118,7 @@ export default function SearchPalette() {
   // Ask the database for matching bills once typing pauses.
   useEffect(() => {
     const term = q.trim();
-    if (!hasSupabase || term.length < 2) return;
+    if (!hasDataWorker || term.length < 2) return;
     // Typing on retires a search already sent, not just one still waiting to go.
     let stale = false;
     const timer = setTimeout(() => {

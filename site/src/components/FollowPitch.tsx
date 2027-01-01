@@ -12,8 +12,8 @@ export default function FollowPitch({ returnTo }: { returnTo: string }) {
       <h2 class="h-small">Follow what matters to you</h2>
       <p>
         Follow bills, members of Congress, state legislators, city councilors and council items. Your feed then shows
-        each new action, vote and hearing on them, newest first. It’s free, and we only store your email address and
-        what you follow.
+        each new action, vote and hearing on them, newest first. It’s free, and needs no email address, password or
+        name: your phone or computer signs you in.
       </p>
       <p>
         <a class="button primary" href={accountUrl(returnTo)}>
