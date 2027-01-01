@@ -319,7 +319,7 @@ Congress.gov · senate.gov · congress-legislators · Open States · Census · B
 | `sync-finance` | hourly | Campaign finance summaries from OpenFEC for members whose figures are over a week old |
 | `sync-executive` | hourly | Executive orders from the Federal Register and presidential nominations from Congress.gov |
 | `sync-scotus` | hourly | U.S. Supreme Court decisions, syllabi and separate opinions from CourtListener (Res Publica shares the token) |
-| `sync-state` | hourly (daily Open States budget, less the share for address lookups) | Each state's current session's bills, Massachusetts and Connecticut first (with histories and floor roll calls). Postgres drops a state's old session when a new one starts; Cloudflare D1 keeps it |
+| `sync-state` | hourly (daily Open States budget, less the share for address lookups) | Each state's current session's bills, Massachusetts and Connecticut first (with histories and floor roll calls). A session we hold clearly fewer bills of than Open States counts is read again, at most monthly. Postgres drops a state's old session when a new one starts; Cloudflare D1 keeps it |
 | `sync-boston` | every 15 minutes | Council meetings, matters, sponsors and councilors |
 | `sync-boston-311` | daily | Boston 311 request counts per day, council district and type, from both of the city's 311 systems (Analyze Boston) |
 | `sync-boston-zba` | daily | Boston Zoning Board of Appeal cases: open appeals and those heard in the last year |

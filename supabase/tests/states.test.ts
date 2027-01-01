@@ -55,6 +55,7 @@ class FakeOpenStates {
   /** The session listed ahead for a state. */
   upcoming: Record<string, object> = {};
   endOld = '2027-12-31';
+  statesPerPage = 52;
 
   addBills(
     state: string,
@@ -87,8 +88,11 @@ class FakeOpenStates {
     const jur = url.searchParams.get('jurisdiction') ?? '';
     const state = /state:([a-z]{2})/.exec(jur)?.[1] ?? '';
     if (url.pathname === '/jurisdictions') {
+      const per = this.statesPerPage;
+      const page = Number(url.searchParams.get('page') ?? 1);
+      const all = Object.entries(this.sessions);
       return this.json({
-        results: Object.entries(this.sessions).map(([s, id]) => ({
+        results: all.slice((page - 1) * per, page * per).map(([s, id]) => ({
           id: `ocd-jurisdiction/country:us/state:${s}/government`,
           name: s.toUpperCase(),
           classification: 'state',
@@ -97,7 +101,7 @@ class FakeOpenStates {
             ...(this.upcoming[s] ? [this.upcoming[s]] : []),
           ],
         })),
-        pagination: { per_page: 52, page: 1, max_page: 1, total_items: 2 },
+        pagination: { per_page: per, page, max_page: Math.ceil(all.length / per), total_items: all.length },
       });
     }
     if (url.pathname === '/people') {
@@ -321,6 +325,49 @@ describe('sync-state', () => {
       select occurred_at <= now() as now, payload ->> 'action_date' as date from public.feed_events
        where summary = 'TX HB 5: Effective 1/1/99'`;
     expect(ahead).toEqual({ now: true, date: '2099-01-01' });
+  });
+
+  it('reads every page of the list of states, and says when one is missing', async () => {
+    const api = new FakeOpenStates();
+    api.statesPerPage = 1;
+    api.addBills('tx', 3);
+    const both = await runState(api);
+    expect(both.status).toBe('ok');
+    expect(Object.keys((both.cursor as StateCursor).sessions!).sort()).toEqual(['CA', 'TX']);
+
+    // A state with no session fails the job, after the others' bills.
+    await sql`delete from public.sync_state`;
+    await sql`truncate public.state_bills cascade`;
+    const missing = await runState(api, 1000, ['TX', 'CA', 'WY']);
+    expect(missing).toMatchObject({ status: 'error', reason: expect.stringContaining('no session for WY') });
+    expect(await sql`select 1 from public.state_bills where state = 'TX'`).toHaveLength(3);
+  });
+
+  it('reads a session again when bills are missing, and goes on with a catch-up cut short', async () => {
+    const api = new FakeOpenStates();
+    api.addBills('tx', 90);
+    await runState(api);
+    const held = async () => (await sql`select 1 from public.state_bills where state = 'TX'`).length;
+    expect(await held()).toBe(90);
+
+    // Lost somehow: the next day's check finds the gap and fills it, without "new bill" events.
+    await sql`delete from public.state_bills where id in (select id from public.state_bills where state = 'TX' order by id limit 30)`;
+    await runState(api, 1000, ['TX', 'CA'], '2026-10-09T07:00:00Z');
+    expect(await held()).toBe(90);
+    expect(await sql`select 1 from public.feed_events`).toHaveLength(0);
+
+    // Gone again within the month: Open States may count bills it doesn't list, so no rereading.
+    await sql`delete from public.state_bills where id in (select id from public.state_bills where state = 'TX' order by id limit 30)`;
+    api.requests.length = 0;
+    await runState(api, 1000, ['TX', 'CA'], '2026-10-10T07:00:00Z');
+    expect(api.requests.filter((u) => /state%3Atx/.test(u.search))).toHaveLength(1);
+
+    // Sixty new bills and requests for only some of them: the next hour's run has the rest.
+    api.addBills('tx', 60, 91, (i) => `2026-10-10T12:00:00.${String(i).padStart(6, '0')}+00:00`);
+    await runState(api, 3, ['TX', 'CA'], '2026-10-11T07:00:00Z');
+    expect(await sql`select 1 from public.feed_events where kind = 'new_bill'`).not.toHaveLength(60);
+    await runState(api, 1000, ['TX', 'CA'], '2026-10-11T08:00:00Z');
+    expect(await sql`select 1 from public.feed_events where kind = 'new_bill'`).toHaveLength(60);
   });
 
   it('records how many bills the session has, about weekly, for the coverage line', async () => {

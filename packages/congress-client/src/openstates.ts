@@ -228,12 +228,22 @@ export class OpenStatesClient {
     }
   }
 
-  jurisdictions(): Promise<OSPage<OSJurisdiction>> {
-    return this.get('/jurisdictions', {
-      classification: 'state',
-      include: ['legislative_sessions'],
-      per_page: 52,
-    });
+  /**
+   * Every state's legislature with its sessions. Territories are listed among them, so the
+   * list is longer than a page (52, its maximum).
+   */
+  async jurisdictions(): Promise<OSJurisdiction[]> {
+    const all: OSJurisdiction[] = [];
+    for (let page = 1; ; page++) {
+      const body = await this.get<OSPage<OSJurisdiction>>('/jurisdictions', {
+        classification: 'state',
+        include: ['legislative_sessions'],
+        page,
+        per_page: 52,
+      });
+      all.push(...(body.results ?? []));
+      if (!body.results?.length || page >= (body.pagination?.max_page ?? 1)) return all;
+    }
   }
 
   async people(jurisdiction: string, page = 1): Promise<OSPage<OSPerson>> {
