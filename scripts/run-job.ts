@@ -127,7 +127,7 @@ async function main() {
       const key = process.env.OPENSTATES_API_KEY;
       if (!key) throw new Error('Set OPENSTATES_API_KEY');
       const budget = await openStatesSyncBudget(sql, Number(process.env.OPENSTATES_DAILY_BUDGET ?? 450), 10_000);
-      const client = new OpenStatesClient({ apiKey: key, budget, minIntervalMs: 1100 });
+      const client = new OpenStatesClient({ apiKey: key, budget });
       const result = await runJob<StateCursor>({
         sql,
         job: STATE_JOB,

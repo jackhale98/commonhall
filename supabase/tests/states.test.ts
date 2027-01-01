@@ -343,6 +343,21 @@ describe('sync-state', () => {
     expect(await sql`select 1 from public.state_bills where state = 'TX'`).toHaveLength(3);
   });
 
+  it('fails a run that Open States refuses before the budget is spent', async () => {
+    const api = new FakeOpenStates();
+    api.addBills('tx', 45);
+    const answer = api.fetch;
+    api.fetch = async (input, init) =>
+      api.requests.length >= 2 ? new Response('slow down', { status: 429 }) : answer(input, init);
+    const refused = await runState(api);
+    expect(refused).toMatchObject({ status: 'error', reason: expect.stringContaining('429') });
+    // What it read stays, and the next run goes on from there.
+    expect(await sql`select 1 from public.state_bills`).toHaveLength(20);
+    api.fetch = answer;
+    expect((await runState(api)).status).toBe('ok');
+    expect(await sql`select 1 from public.state_bills where state = 'TX'`).toHaveLength(45);
+  });
+
   it('reads a session again when bills are missing, and goes on with a catch-up cut short', async () => {
     const api = new FakeOpenStates();
     api.addBills('tx', 90);

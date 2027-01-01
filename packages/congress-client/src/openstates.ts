@@ -116,7 +116,7 @@ export interface OSJurisdiction extends OSJurisdictionRef {
 export interface OpenStatesClientOptions extends HttpOptions {
   apiKey: string;
   baseUrl?: string;
-  /** Minimum spacing between requests. Default 1100 ms. */
+  /** Minimum spacing between requests. Default OPENSTATES_SPACING_MS. */
   minIntervalMs?: number;
 }
 
@@ -188,6 +188,12 @@ export const OS_PERSON_SHAPE = {
   current_role: 'object?',
 } satisfies Shape;
 
+/**
+ * Open States answers ten requests a minute and refuses the eleventh (HTTP 429). Seven seconds
+ * apart is at most nine, which leaves one for an address lookup.
+ */
+export const OPENSTATES_SPACING_MS = 7000;
+
 export class OpenStatesClient {
   readonly http: HttpClient;
   private readonly baseUrl: string;
@@ -204,7 +210,7 @@ export class OpenStatesClient {
       headers: { ...options.headers, 'x-api-key': options.apiKey },
     });
     this.baseUrl = (options.baseUrl ?? OPENSTATES_BASE).replace(/\/$/, '');
-    this.minIntervalMs = options.minIntervalMs ?? 1100;
+    this.minIntervalMs = options.minIntervalMs ?? OPENSTATES_SPACING_MS;
     this.sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 

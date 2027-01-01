@@ -70,7 +70,7 @@ Dashboard → Edge Functions → Secrets, or `supabase secrets set NAME=value`.
 | `SYNC_FEDERAL_RUN_CAP` | no | `sync-federal` | 580 requests per run |
 | `SYNC_TIME_LIMIT_MS` | no | sync functions | 120000 |
 | `OPENSTATES_DAILY_BUDGET` | no | `sync-state` | 450 requests per UTC day, of which 75 are kept for address lookups (`geocode`) |
-| `OPENSTATES_MIN_INTERVAL_MS` | no | `sync-state` | 1100 |
+| `OPENSTATES_MIN_INTERVAL_MS` | no | `sync-state` | 7000 (Open States allows ten a minute) |
 | `STATE_DATA_URL` | for the data Worker | `sync-state`, `sync-congress-data`, `sync-public-data` | e.g. `https://data.commonhall.org`; unset: Postgres only |
 | `STATE_DATA_TOKEN` | for the data Worker | `sync-state`, `sync-congress-data`, `sync-public-data` | the GitHub secret of the same name |
 

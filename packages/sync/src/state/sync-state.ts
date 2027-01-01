@@ -24,6 +24,7 @@ import { safeUrl } from '@civic/congress-client';
 import {
   BudgetExhaustedError,
   HttpError,
+  RateLimitedError,
   currentSession,
   jurisdictionToState,
   stateJurisdiction,
@@ -771,6 +772,10 @@ async function readStates(run: JobRun<StateCursor>, options: SyncStateOptions): 
       }
     }
   } catch (error) {
+    // Refused before our own budget was spent: said as a failure, or the sync only looks slow.
+    if (error instanceof RateLimitedError) {
+      throw new Error(`Open States refused more requests (429) after ${client.budget.used} this run`, { cause: error });
+    }
     if (error instanceof BudgetExhaustedError) {
       run.log('Open States budget used up; will continue next run');
       return cursor;

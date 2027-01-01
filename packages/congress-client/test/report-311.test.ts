@@ -33,6 +33,21 @@ describe('311 report', () => {
     expect(report311([], { districts: 9 })).toBeNull();
   });
 
+  it('does not wait for a system that has stopped', () => {
+    const report = report311(
+      [
+        row('2026-12-31', 1, 'Litter', 10),
+        row('2026-11-20', 1, 'Litter', 3),
+        { ...row('2026-11-10', 2, 'Parking', 4), source: 'legacy' },
+      ],
+      { districts: 9 },
+    )!;
+    expect(report).toMatchObject({ from: '2026-12-02', to: '2026-12-31' });
+    expect(report.city.opened).toBe(10);
+    // The retired system's last requests still count in the 30 days before.
+    expect(report.city.openedBefore).toBe(7);
+  });
+
   it('weights the typical time to close by how many closed', () => {
     const report = report311(
       [
