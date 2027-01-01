@@ -1,58 +1,30 @@
 /**
- * Privacy check for discussions: open a discussion page signed out and then as a
- * signed-in Boston resident, record every request the browser makes to pol.is,
- * and fail if any contains the user's auth id, email or saved address.
+ * Privacy check for discussions: open a discussion page signed out and then as a signed-in
+ * resident, record every request the browser makes to pol.is, and fail if any contains the
+ * account number or the person's place.
  *
- * Needs a local Supabase (`supabase start`), a build served at SITE (built with
- * PUBLIC_POLIS_SITE_ID set) and the local service-role key:
+ * Needs both Workers running locally, a build served at SITE that uses them (built with
+ * PUBLIC_POLIS_SITE_ID set), and a discussion open there (docs/discussions.md):
  *
- *   SUPABASE_SERVICE_ROLE_KEY=... SITE=http://localhost:4321/ npm run check:polis
+ *   SITE=http://localhost:4321/ DISCUSSION=<its id> npm run check:polis
  */
 import { chromium, type Request } from 'playwright';
 
 const SITE = (process.env.SITE ?? 'http://localhost:4321/').replace(/\/?$/, '/');
-const SUPABASE = process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321';
-const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const DISCUSSION = process.env.DISCUSSION ?? 'example-boston-ordinance';
-if (!SERVICE) throw new Error('Set SUPABASE_SERVICE_ROLE_KEY (from `supabase status`).');
+const DISCUSSION = process.env.DISCUSSION;
+if (!DISCUSSION) throw new Error('Set DISCUSSION to the id of an open discussion.');
+const PAGE = `${SITE}discussion/?id=${encodeURIComponent(DISCUSSION)}`;
 
-const admin = (path: string, init: RequestInit = {}) =>
-  fetch(`${SUPABASE}${path}`, {
-    ...init,
-    headers: {
-      apikey: SERVICE,
-      authorization: `Bearer ${SERVICE}`,
-      'content-type': 'application/json',
-      ...init.headers,
-    },
-  });
-
-const email = `polis-check-${Date.now()}@example.test`;
-const address = '1 City Hall Square, Boston, MA 02201';
-const created = (await (
-  await admin('/auth/v1/admin/users', {
-    method: 'POST',
-    body: JSON.stringify({ email, email_confirm: true }),
-  })
-).json()) as { id: string };
-const userId = created.id;
-await admin('/rest/v1/profiles', {
-  method: 'POST',
-  headers: { prefer: 'resolution=merge-duplicates' },
-  body: JSON.stringify({
-    user_id: userId,
-    address_label: address,
-    state: 'MA',
-    congressional_district: 8,
-    city: 'ma-boston',
-    council_district: 1,
-  }),
-});
-const [profile] = (await (await admin(`/rest/v1/profiles?user_id=eq.${userId}&select=polis_xid`)).json()) as {
-  polis_xid: string;
-}[];
-
-const secrets = [userId, email, address, 'City Hall Square', 'City%20Hall', 'City+Hall'];
+const area = {
+  label: 'Boston, MA 02201',
+  state: 'MA',
+  congressional_district: 8,
+  state_upper_district: null,
+  state_lower_district: null,
+  city: 'ma-boston',
+  council_district: 1,
+};
+const secrets = [area.label, '02201', 'ma-boston'];
 const leaks: string[] = [];
 const seen: { phase: string; url: string }[] = [];
 
@@ -76,39 +48,51 @@ try {
   // 1. Signed out.
   const anon = await browser.newPage();
   anon.on('request', (r) => inspect('signed-out', r));
-  await anon.goto(`${SITE}discussions/${DISCUSSION}/?utm_source=test#frag`, { waitUntil: 'networkidle' });
+  await anon.goto(`${PAGE}&utm_source=test#frag`);
+  await anon.locator('iframe').waitFor();
   const anonPolis = seen.filter((s) => s.phase === 'signed-out');
   if (anonPolis.some((s) => s.url.includes('xid='))) leaks.push('signed-out: an xid was sent');
   if (anonPolis.some((s) => /utm_source|frag/.test(s.url))) leaks.push('signed-out: query string or fragment sent');
 
-  // 2. Signed in (magic link from the admin API), resident of the discussion's city.
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  // 2. Signed in with a new account, on a device that remembers a place in Boston.
+  const page = await (await browser.newContext()).newPage();
+  const device = await page.context().newCDPSession(page);
+  await device.send('WebAuthn.enable');
+  await device.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
   page.on('request', (r) => inspect('signed-in', r));
-  const link = (await (
-    await admin('/auth/v1/admin/generate_link', {
-      method: 'POST',
-      body: JSON.stringify({ type: 'magiclink', email, redirect_to: `${SITE}account/` }),
-    })
-  ).json()) as { action_link: string };
-  await page.goto(link.action_link);
-  await page.waitForURL(`${SITE}account/**`);
-  await page.waitForFunction(() => Object.keys(localStorage).some((k) => k === 'civic-auth'));
-  await page.goto(`${SITE}discussions/${DISCUSSION}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${SITE}account/`);
+  await page.evaluate((a) => localStorage.setItem('commonhall-area', JSON.stringify(a)), area);
+  await page.getByRole('button', { name: 'Create an account' }).click();
+  await page.getByRole('button', { name: 'I’ve saved it' }).click();
+  secrets.push(await page.locator('.account-number').innerText());
+  await page.goto(PAGE);
+  await page.locator('iframe').waitFor();
   const signedIn = seen.filter((s) => s.phase === 'signed-in');
-  if (!signedIn.some((s) => s.url.includes(`xid=${profile!.polis_xid}`))) {
-    leaks.push('signed-in: expected the random polis_xid to be sent (is PUBLIC_POLIS_SITE_ID set?)');
-  }
+  if (!signedIn.some((s) => /[?&]xid=[\w-]{22}(&|$)/.test(s.url)))
+    leaks.push('signed-in: expected an id for this discussion to be sent (is PUBLIC_POLIS_SITE_ID set?)');
 
   console.log(`Requests to pol.is: ${anonPolis.length} signed out, ${signedIn.length} signed in`);
   for (const s of seen) console.log(`  [${s.phase}] ${s.url}`);
+
+  page.on('dialog', (d) => void d.accept());
+  await page.goto(`${SITE}account/`);
+  await page.getByRole('button', { name: 'Delete my account' }).click();
+  await page.getByText(/are deleted/).waitFor();
 } finally {
   await browser.close();
-  await admin(`/auth/v1/admin/users/${userId}`, { method: 'DELETE' });
 }
 
 if (leaks.length) {
   console.error('FAIL\n' + leaks.join('\n'));
   process.exit(1);
 }
-console.log('OK: no auth id, email or address reached pol.is.');
+console.log('OK: no account number or place reached pol.is.');

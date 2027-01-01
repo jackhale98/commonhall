@@ -103,14 +103,16 @@ export function markSignedIn(): void {
 
 export function markSignedOut(): void {
   storage()?.removeItem(SIGNED_IN_KEY);
-  // What this tab kept for the account (the admin link, the unread count).
-  for (const key of SESSION_KEYS) storage('sessionStorage')?.removeItem(key);
+  // What was kept for the account: the admin link, and which feed entries were shown (they say
+  // whom someone follows, and the next person at this browser may be someone else).
+  for (const key of [ADMIN_KEY, UNREAD_KEY]) storage('sessionStorage')?.removeItem(key);
+  storage()?.removeItem(SEEN_KEY);
   accountChanged();
 }
 
 export const ADMIN_KEY = 'commonhall-admin';
 export const UNREAD_KEY = 'commonhall-unread';
-const SESSION_KEYS = [ADMIN_KEY, UNREAD_KEY];
+export const SEEN_KEY = 'commonhall-feed-seen';
 
 export function accountUrl(next?: string): string {
   return next ? `${href('account/')}?next=${encodeURIComponent(next)}` : href('account/');

@@ -1,7 +1,8 @@
 # CommonHall's accounts Worker (docs/accounts-security.md). Its database is its own: no
 # other Worker has a binding to it, and it has none to the public data.
 #
-# Not deployed yet: the database has to be created first and its id added below.
+# Deployed by .github/workflows/deploy-workers.yml, after the data Worker. The database has to
+# be created first and its id added below (docs/deployment.md, step 7).
 name = "commonhall-accounts"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"

@@ -11,14 +11,14 @@ import { href } from '../../lib/paths';
   <h2>Reading the site</h2>
   <p>
     You can read everything without an account. Pages are static files served by GitHub Pages, which, like any web host,
-    sees your IP address when your browser asks for a page. Some pages fetch fresh data from our databases (Cloudflare,
-    and Supabase for discussions) as you read. They see your IP address too; Cloudflare uses it to limit how fast one
-    address can read, and we don’t log it.
+    sees your IP address when your browser asks for a page. Some pages fetch fresh data from our database at Cloudflare
+    as you read. Cloudflare sees your IP address too, and uses it to limit how fast one address can ask. We don’t log
+    it.
   </p>
   <p>
-    To stop one visitor from using up what everyone shares, a few actions are limited per visitor: looking up your
-    representatives by address, loading a bill or member we don’t hold yet, and asking for a discussion without an
-    account. For that we keep a one-way scramble (a hash) of your IP address mixed with the date, for one day; never the
+    To stop one visitor from using up what everyone shares, a few actions are limited per visitor: signing in, asking
+    for a discussion, looking up your representatives by address, and loading a bill or member we don’t hold yet. For
+    the last two we keep a one-way scramble (a hash) of your IP address mixed with the date, for one day; never the
     address itself.
   </p>
 
@@ -32,23 +32,35 @@ import { href } from '../../lib/paths';
     kept the same way.
   </p>
 
-  <h2>If you sign in</h2>
+  <p>
+    The address itself goes to the U.S. Census Geocoder, through a service of ours at Supabase, to find your districts.
+    We cache districts by location rounded to about 100 metres, never by address.
+  </p>
+
+  <h2>If you make an account</h2>
+  <p>We never ask for your email address, name or phone number, so we don’t know who you are. We store:</p>
   <ul>
-    <li>We store your email address so we can send sign-in links. We never send you anything else.</li>
+    <li>a random account number;</li>
     <li>
-      If you add a passkey, we store its public key, the kind of device it was made on (such as “iPhone”) and when it
-      was added and last used. Your fingerprint or face never leaves your device, and the passkey’s private key stays on
-      your device or in your password manager. Removing a passkey or deleting your account deletes what we store.
+      your passkeys: the public half of each, a count of its uses, and the day it was added. Your fingerprint or face
+      never leaves your device, and the private half stays on your device or in your password manager;
     </li>
-    <li>We store what you follow and when you last read your feed.</li>
+    <li>what you follow, without when you followed it;</li>
     <li>
-      If you save your location under Find my reps, we keep only your town, state and ZIP code (shown back to you) and
-      your districts: congressional, state legislative and, in Boston, city council. We never store your street address;
-      the database removes it even if it is sent. The address goes to the U.S. Census Geocoder to find your districts;
-      we cache districts by location rounded to about 100 metres, never by address.
+      scrambled copies of your recovery code and of each place you’re signed in, with the day that sign-in ends. We
+      can’t turn them back into the originals;
     </li>
-    <li>You can delete your saved location at any time, and deleting your account removes everything tied to it.</li>
+    <li>for maintainers, that they are one, and for a year which discussions they changed and when.</li>
   </ul>
+  <p>
+    Being signed in is a cookie. It is the only cookie this site sets, and only if you sign in. To show your feed, your
+    browser sends the list of what you follow, without your account number, and we keep no copy. What you have already
+    seen in your feed is remembered in your browser, not by us.
+  </p>
+  <p>
+    Your account page shows all of this. Deleting your account deletes it at once. Our database host, Cloudflare, can
+    restore the last 30 days in case of a mistake, so a deleted account is gone for good after that.
+  </p>
 
   <h2>Discussions and Pol.is</h2>
   <p>
@@ -61,12 +73,13 @@ import { href } from '../../lib/paths';
   <ul>
     <li>the discussion id and title, and the page’s address without any query string or fragment;</li>
     <li>
-      if you are signed in and may take part, a random identifier created for you alone, which is not your account id,
-      email or address and is used only so your votes stay together across visits.
+      if you are signed in and may take part, a random-looking identifier that keeps your votes in that discussion
+      together across visits. It is different in every discussion, so they can’t be connected to each other or to your
+      account number.
     </li>
   </ul>
   <p>
-    We never send Pol.is your email, account id, address or districts. Your residency is checked on this site, and
+    We never send Pol.is your account number, address or districts. Your residency is checked in your browser, and
     Pol.is is told only whether you can vote and write.
   </p>
   {OPEN_PARTICIPATION && (
@@ -76,8 +89,9 @@ import { href } from '../../lib/paths';
     </p>
   )}
   <p>
-    If you ask for a discussion without signing in, your browser keeps a random number (in its local storage) so your
-    request counts once and you can take it back. We store that number with the item you asked about and nothing else.
+    If you ask for a discussion, your browser makes a random number for that item and keeps it, so your request counts
+    once and you can take it back. We store that number with the item and the time for 180 days. It isn’t connected to
+    your account or to anything else you ask about.
   </p>
   <p>
     What you write in a discussion is public and anonymous. Pol.is publishes the votes and statements of every

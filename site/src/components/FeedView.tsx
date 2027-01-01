@@ -21,7 +21,7 @@ import { inList, select } from '../lib/rest';
 import { LEVELS, type Level } from '../lib/feed-filters';
 import { addPage, feedDate, type FeedEntry } from '../lib/feed-page';
 import { latestOnly } from '../lib/latest';
-import { voteSubject } from '../lib/vote-subject';
+import { shortQuestion, voteSubject } from '../lib/vote-subject';
 import FollowPitch from './FollowPitch';
 import Loader from './Loader';
 import MemberPhoto from './MemberPhoto';
@@ -78,9 +78,11 @@ const POSITION: Record<string, string> = {
 
 /** A vote's question without the "Name voted no:" lead the summary carries. */
 const question = (item: FeedItem) =>
-  typeof item.payload.question === 'string' && item.payload.question
-    ? item.payload.question
-    : item.summary.replace(/^.*? voted [a-z ]+?: /, '');
+  shortQuestion(
+    typeof item.payload.question === 'string' && item.payload.question
+      ? item.payload.question
+      : item.summary.replace(/^.*? voted [a-z ]+?: /, ''),
+  );
 
 export function targetLink(item: Pick<FeedItem, 'target_type' | 'target_id' | 'payload'>): string | null {
   if (typeof item.payload.discussion_id === 'string') return discussionHref(item.payload.discussion_id);

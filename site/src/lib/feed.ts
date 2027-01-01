@@ -3,12 +3,11 @@
  * Worker, which is sent the list and keeps none of it. What is new since last time is
  * remembered in this browser.
  */
-import { UNREAD_KEY, account } from './auth';
+import { SEEN_KEY, UNREAD_KEY, account } from './auth';
 import { post } from './data-worker';
 import type { Level } from './feed-filters';
 import type { FeedEntry } from './feed-page';
 
-const SEEN_KEY = 'commonhall-feed-seen';
 const PAGE = 30;
 
 export type Show = '' | 'bill' | 'member' | 'state' | 'local';

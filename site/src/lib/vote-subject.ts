@@ -27,3 +27,10 @@ export function voteSubject(payload: Record<string, unknown>): string | null {
   if (subject.length > 140) subject = `${subject.slice(0, 139)}…`;
   return subject;
 }
+
+/** A vote on many nominations at once lists every number ("PN1479-14 and PN1430-8 and …"): count them instead. */
+export const shortQuestion = (question: string): string =>
+  question.replace(
+    /PN\d+(?:-\d+)?(?:(?:,| and)+ PN\d+(?:-\d+)?){3,}/g,
+    (list) => `of ${list.match(/PN\d/g)!.length} nominees at once`,
+  );

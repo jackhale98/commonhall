@@ -1,8 +1,7 @@
 # Accounts: what is kept, and how it is protected
 
-Accounts are moving from Supabase to a Cloudflare Worker (`workers/accounts`) with a
-database of its own (docs/decisions.md §143). **It is built and tested but not deployed; the
-site still signs people in through Supabase.** This page is the reference for what it may
+Accounts are a Cloudflare Worker (`workers/accounts`) with a database of its own
+(docs/decisions.md §143 and §150). This page is the reference for what it may
 store. A change that stores more must change this page first; a test compares the tables
 with a fixed list.
 
@@ -19,15 +18,21 @@ with a fixed list.
 | Maintainers' saves and deletes, refused ones too (who, when, which discussion), for a year, even if the account is deleted | To trace a bad change | Same |
 
 **Not kept:** email address, name, street address, town or districts, IP address, browser or
-device, and when anyone read or followed something. Districts stay on
+device, and when anyone read or followed something. What was new in the
+feed last time is remembered by the browser, and forgotten when signing out. Districts stay on
 the person's device (Find my reps, "Remember on this device"). IP addresses are used in
 memory to count requests and are not written down; the Worker's request logs and traces are
 off, and errors log only the route and the kind of error.
 
-Cloudflare itself handles every request and sees IP addresses, as Supabase does now. It also
+**Two lists leave this database**, neither saying whose they are. To show a feed, the page
+sends what the person follows to the data Worker, without the account or a cookie; the Worker
+answers and keeps nothing. And once an hour the data Worker is given the list of everything that
+anyone follows, so that no sync deletes it. It is read only by the syncs, with their token.
+
+Cloudflare itself handles every request and sees IP addresses. It also
 keeps the last 30 days of every D1 database so a mistake can be undone (Time Travel, which
 can't be turned off), so deleted accounts and follows can be brought back until then by
-someone with access to the Cloudflare account. The privacy page has to say so.
+someone with access to the Cloudflare account. The privacy page says so.
 
 ## How it is protected
 
@@ -42,17 +47,19 @@ someone with access to the Cloudflare account. The privacy page has to say so.
 - **The site's pages only.** Every request must come from `https://commonhall.org` exactly,
   not a subdomain.
 - **A passkey again for what matters.** Adding or removing a passkey, making a recovery code,
-  deleting the account, and publishing or deleting a discussion need a passkey used in the last ten
+  deleting the account, and saving or deleting a discussion need a passkey used in the last ten
   minutes. A stolen cookie alone can't take over an account. The page sends `confirm` with
   that sign-in, so another account's passkey is refused rather than switched to.
 - **Old sessions end** when a passkey is removed, a recovery code is replaced or used.
 - **No account ids in requests.** Each route acts on the session's own account, so there is
   no number to change to reach someone else's.
 - **Its own database.** Only this Worker is connected to it, and it can't reach the public data
-  except through three calls about discussions.
+  except through a few private calls: read and write discussions, read and clear requests for
+  them, and hand over the list of followed items.
 - **Limits.** Per client: 20 sign-in requests and 120 others a minute, and 5 new accounts a
   minute for a wider network (approximate, in each Cloudflare location). 10 passkeys and 500
-  follows an account. 1,000 new passkeys a day in all, after which nobody can join until the
+  follows an account. Asking for a discussion, which the data Worker answers without an account:
+  10 a minute per client and 300 an hour in all, kept 180 days. 1,000 new passkeys a day in all, after which nobody can join until the
   next day (UTC) and `/health` fails, so a script using them up is noticed.
 - **A different Pol.is id in each discussion**, so Pol.is can't put one person's views on
   several topics together.
@@ -73,8 +80,8 @@ review in October 2026 did both in a real browser. So:
 Signing up shows a recovery code once. It signs its owner back in, signs out everywhere
 else, ends maintainer rights, and is replaced when they add a new passkey. Someone who loses every passkey and the
 code loses the account: with no email address, nobody can prove whose it was. Most phones
-and password managers copy passkeys between a person's devices, and the site should suggest
-a second one.
+and password managers copy passkeys between a person's devices, and the account page
+suggests a second one.
 
 ## Maintainers
 
@@ -101,7 +108,7 @@ instead, so its results stay readable.
   signed in, until they leave. The site has no third-party scripts (rule 9) and never renders
   upstream HTML (rule 3), and that must stay so.
 - **Another page showing the account page in a frame** and tricking someone into clicking.
-  GitHub Pages can't send the header that forbids it, so the account and admin pages must
-  refuse to work inside a frame.
+  GitHub Pages can't send the header that forbids it, so the account and admin pages
+  refuse to work inside a frame. Elsewhere a frame could trick someone into following something.
 - **The Cloudflare or GitHub account being taken over.** Both can deploy code.
 - **A stolen, unlocked device.**
