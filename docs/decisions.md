@@ -192,7 +192,7 @@ Open States does not publish its free-tier limits, and they are low. `sync-state
 runs several short times each night (pg_cron, 1–6 a.m. Eastern), spends at most
 `OPENSTATES_DAILY_BUDGET` requests per UTC day (default 450, shared through
 `api_usage`), spaces requests `OPENSTATES_MIN_INTERVAL_MS` apart (default
-1.1 s), and caps pages per state per run. States that users follow or saved in
+1.1 s, 7 s since §153), and caps pages per state per run. States that users follow or saved in
 their profile go first, then the least recently synced. The first full load of
 all 51 legislatures therefore takes several nights; after that, each night is
 incremental.
@@ -2953,3 +2953,22 @@ bills, and six states held 3% to 30% fewer bills than Open States counts.
   the gaps (New York, Illinois and New Jersey hold most), from the same daily budget (450, less
   the share for address lookups). Sync used well under half of it. Postgres gains at most about
   15,000 bills, 16 MB, less what ends with the sessions that turn over in January.
+
+## 152. A 311 system that stops doesn't hold back the report
+
+Boston's 311 report covers the last 30 days both of the city's systems have published (§63;
+the legacy one ran a day behind). The legacy system took its last request on November 10, 2026,
+so the report stayed there, while the new system went on with about 500 requests a day. A
+system more than seven days behind the newest now counts as retired: its past counts stay in
+the comparison with the 30 days before, but the window no longer waits for it.
+
+## 153. Open States: seven seconds between requests
+
+Each hourly run stopped after ten requests: Open States answers about ten a minute and refuses
+the next (HTTP 429), and the sync, 1.1 seconds apart, took that for the day's budget being
+spent and ended as a clean run. So it used about 240 of the 375 requests a day it may make, and
+a state's first load or catch-up moved a page or two a day.
+
+Requests are now seven seconds apart (at most nine a minute, one left for an address lookup),
+so a two-minute run makes about 17 and the daily budget is the limit again. A refusal before
+the budget is spent now fails the run, so the health check shows it.

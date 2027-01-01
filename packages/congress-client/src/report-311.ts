@@ -45,6 +45,9 @@ export interface Report311 {
 /** Days of counts a report needs: the window and the 30 days before it, plus slack for the slower system. */
 export const REPORT_311_DAYS = 62;
 
+/** A system this many days behind the newest has stopped publishing. */
+const STOPPED_AFTER_DAYS = 7;
+
 const shiftDay = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
@@ -81,7 +84,9 @@ function summarize(rows: Day311[], from: string, to: string, before: string, top
 
 /**
  * The report from daily counts: the window ends on the last day every system has
- * published (Boston's legacy one runs a day behind). Null without counts.
+ * published (Boston's legacy one ran a day behind). A system far behind the others has been
+ * retired, as Boston's was on November 10, 2026: its past counts stay, but the window doesn't
+ * wait for it. Null without counts.
  */
 export function report311(
   rows: Day311[],
@@ -92,7 +97,8 @@ export function report311(
     .map((s) => rows.filter((r) => r.source === s).reduce((m, r) => (r.day > m ? r.day : m), ''))
     .filter(Boolean);
   if (lastDays.length === 0) return null;
-  const to = lastDays.sort()[0]!;
+  const newest = lastDays.sort().at(-1)!;
+  const to = lastDays.find((day) => day >= shiftDay(newest, -STOPPED_AFTER_DAYS))!;
   const from = shiftDay(to, -29);
   const before = shiftDay(from, -30);
   const districts: Record<number, Summary311> = {};

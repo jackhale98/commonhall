@@ -2,10 +2,10 @@
  * Nightly (pg_cron, several short runs): Open States bills for each state's
  * current session. Spends at most OPENSTATES_DAILY_BUDGET requests per UTC day
  * (default 450) less the share kept for address lookups (GEO_DAILY_SHARE), and spaces
- * them OPENSTATES_MIN_INTERVAL_MS apart (default 1100 ms). With STATE_DATA_URL and
+ * them OPENSTATES_MIN_INTERVAL_MS apart (default 7000 ms). With STATE_DATA_URL and
  * STATE_DATA_TOKEN set, each page is also written to the data Worker (D1).
  */
-import { OpenStatesClient } from '@civic/congress-client';
+import { OPENSTATES_SPACING_MS, OpenStatesClient } from '@civic/congress-client';
 import {
   OPENSTATES_API,
   STATE_JOB,
@@ -24,7 +24,7 @@ serveJob('sync-state', async ({ sql, log }) => {
   const client = new OpenStatesClient({
     apiKey: env('OPENSTATES_API_KEY'),
     budget,
-    minIntervalMs: envNumber('OPENSTATES_MIN_INTERVAL_MS', 1100),
+    minIntervalMs: envNumber('OPENSTATES_MIN_INTERVAL_MS', OPENSTATES_SPACING_MS),
     maxAttempts: 3,
   });
   // The data Worker (Cloudflare D1, docs/decisions.md §133), once its URL and token are set.
