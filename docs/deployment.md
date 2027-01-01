@@ -173,12 +173,13 @@ Nothing that starts with `PUBLIC_` may ever hold a secret.
 | Deploy Workers | push to `main` touching `workers/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `STATE_DATA_TOKEN` and `POLIS_KEY` (fails without them; a fork without the first two skips) |
 | Copy state data to D1 | manually, once, after the first Worker deploy | `SUPABASE_DB_URL`, `STATE_DATA_TOKEN` |
 
-**Sync health** is how you hear that something broke. It fails when a job's last run
-failed, or a job is overdue, died mid-run or never ran (`private.sync_health()`;
-database-only jobs such as the purges and the member-stats refresh included), and
-GitHub emails you about a failed scheduled workflow. A dataset with nothing new for
-much longer than usual is a warning on the run, not a failure. The run's summary
-lists each problem and where the job runs. The same list, without error text, is
+**Sync health** is how you hear that something broke. It opens a GitHub issue when a
+job's last run failed, or a job is overdue, died mid-run or never ran
+(`private.sync_health()`; database-only jobs such as the purges and the member-stats
+refresh included), or a dataset has had nothing new for much longer than usual, and
+closes the issue when that is over. So the open issues are what is wrong now. The run
+itself fails, and GitHub emails you, only when a problem is new or the check can't run.
+Its summary lists each problem and where the job runs. The same list, without error text, is
 public at `/status/`. A new job or loader needs a row in `private.job_schedule` (its
 name in `sync_state`, a label and how often it runs); a new SQL cron job runs through
 `private.run_db_job`. New cities, courts and states' governor's orders are checked

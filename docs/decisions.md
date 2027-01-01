@@ -2972,3 +2972,25 @@ a state's first load or catch-up moved a page or two a day.
 Requests are now seven seconds apart (at most nine a minute, one left for an address lookup),
 so a two-minute run makes about 17 and the daily budget is the limit again. A refusal before
 the budget is spent now fails the run, so the health check shows it.
+
+## 154. Legistar: our name without a link
+
+Legistar was offline from December 6 to 8, 2026 after a security incident. Since then its
+firewall has refused every request whose user agent holds a link or a word like "github", as
+ours did (`commonhall (+https://github.com/…)`), so Boston's and Somerville's councils stopped
+there. Requests to Legistar now carry just our name, `commonhall`, which it answers. It is
+still our name: if Legistar refuses that one day, ask Granicus or the city for access rather
+than pass for a browser.
+
+## 155. Sync health: an issue for each problem
+
+The check failed on every run from mid-November on, over problems already known (the database's
+size, the Supreme Court Database's firewall). So when Boston's council joined them in December
+nothing looked different, and the warning that Boston's 311 had nothing new, a bug of ours
+(§152), went unread for seven weeks.
+
+Each problem now gets its own GitHub issue when the check first sees it, warnings included, and
+the issue is closed when it is over (`scripts/report-health.ts`). The run fails only when a
+problem is new or the check itself can't run. Known problems stay listed as open issues. The
+issues carry no error text, only a link to the run. This replaces "fails on any problem" in
+§107 and §92.

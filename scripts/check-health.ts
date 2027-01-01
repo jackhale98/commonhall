@@ -1,21 +1,24 @@
 /**
- * The daily health check: prints private.sync_health() and exits 1 on a failure,
- * so the "Sync health" workflow fails and GitHub emails the owner.
+ * The health check: prints private.sync_health() and exits 1 on a failure. In the "Sync
+ * health" workflow, scripts/report-health.ts then opens an issue for each new problem.
  *
  * - Failures: a job or loader that failed, is overdue, died mid-run or never ran.
  * - Warnings: a dataset with nothing new for longer than usual (a quiet source, or a
- *   council in recess). Listed and annotated, but they don't fail the run, so one
- *   quiet source doesn't keep the alert red and hide a real failure.
+ *   council in recess). Listed and annotated, but they don't fail the run, but
+ *   each gets its issue.
  *
  * With STATE_DATA_URL it also asks the data Worker (public data in Cloudflare D1) whether it
  * answers, holds bills, is under its size limit and still cleans up; with ACCOUNTS_URL, the
  * accounts Worker the same and whether people can join. A problem there is a failure.
+ *
+ * With HEALTH_FILE it also writes the list there, for scripts/report-health.ts.
  *
  * Also prints failed function responses from the last hours (pg_net keeps about
  * six), for context.
  *
  *   SUPABASE_DB_URL=… STATE_DATA_URL=… ACCOUNTS_URL=… npx tsx scripts/check-health.ts
  */
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { dataWorkerProblem, workerHealthProblem } from '@civic/sync';
 import postgres from 'postgres';
 
@@ -47,6 +50,10 @@ async function main() {
         runner: 'Cloudflare',
         ...accounts,
       });
+    if (process.env.HEALTH_FILE) {
+      const list = problems.map(({ kind, name, label, runner, problem }) => ({ kind, name, label, runner, problem }));
+      writeFileSync(process.env.HEALTH_FILE, JSON.stringify(list));
+    }
     const failed = await sql<{ status_code: number | null; n: number }[]>`
       select status_code, count(*)::int as n from net._http_response
        where status_code is null or status_code not between 200 and 299
@@ -80,7 +87,6 @@ async function main() {
     }
     // A GitHub Actions summary, so the failure email links straight to the list.
     if (process.env.GITHUB_STEP_SUMMARY) {
-      const { appendFileSync } = await import('node:fs');
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
         ['| Severity | Kind | What | Problem | Runs in |', '|---|---|---|---|---|']

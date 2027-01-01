@@ -1,10 +1,11 @@
 name: Sync health
 
-# Every 6 hours: fails when a sync job, loader or database job failed, is overdue or died
-# mid-run (private.sync_health()). A dataset with nothing new for longer than usual
-# is a warning on the run, not a failure. A failed run is how the owner hears about
-# it: GitHub emails a failed scheduled workflow. The same list, without error text,
-# is on the site's Data status page.
+# Every 6 hours: lists each sync job, loader or database job that failed, is overdue or died
+# mid-run (private.sync_health()), each source with nothing new for longer than usual, and any
+# trouble with the Workers. Each problem gets a GitHub issue when it is first seen, closed when
+# it is over. The run fails only when a problem is new or the check can't run, so one that
+# lasts doesn't hide the next (docs/decisions.md §155). The same list, without error text, is
+# on the site's Data status page.
 #
 # A second channel: when the HEARTBEAT_URL secret is set (a dead-man's-switch check,
 # e.g. healthchecks.io), each run pings it, adding /fail when the check failed, so an
@@ -21,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   check:
@@ -35,16 +37,26 @@ jobs:
       - run: npm ci
       - name: Check jobs and data
         id: check
+        # The next step decides whether the run fails.
+        continue-on-error: true
         run: npx tsx scripts/check-health.ts
         env:
+          HEALTH_FILE: ${{ runner.temp }}/health.json
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           STATE_DATA_URL: ${{ vars.PUBLIC_STATE_DATA_URL || (github.repository == 'jackhale98/commonhall' && 'https://data.commonhall.org') || '' }}
           ACCOUNTS_URL: ${{ vars.PUBLIC_ACCOUNTS_URL || (github.repository == 'jackhale98/commonhall' && 'https://accounts.commonhall.org') || '' }}
+      - name: Open and close issues
+        id: report
+        run: npx tsx scripts/report-health.ts
+        env:
+          HEALTH_FILE: ${{ runner.temp }}/health.json
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       - name: Ping the heartbeat
         if: always()
         env:
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
-          OUTCOME: ${{ steps.check.outcome }}
+          OUTCOME: ${{ steps.report.outcome }}
         run: |
           if [ -z "$HEARTBEAT_URL" ]; then echo "No HEARTBEAT_URL set; skipping."; exit 0; fi
           url="$HEARTBEAT_URL"

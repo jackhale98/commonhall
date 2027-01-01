@@ -8,7 +8,7 @@
  * is a local (Eastern) calendar date with EventTime as text ("12:00 PM").
  */
 import { checkRecord, checkShape, type Shape } from './shape.ts';
-import { HttpClient, type HttpOptions } from './http.ts';
+import { HttpClient, PLAIN_USER_AGENT, type HttpOptions } from './http.ts';
 
 export const LEGISTAR_BASE = 'https://webapi.legistar.com/v1';
 /** Legistar caps $top at 1000. */
@@ -170,7 +170,7 @@ export class LegistarClient {
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(options: HttpOptions & { client?: string; baseUrl?: string; delayMs?: number } = {}) {
-    this.http = new HttpClient({ maxAttempts: 4, ...options });
+    this.http = new HttpClient({ maxAttempts: 4, userAgent: PLAIN_USER_AGENT, ...options });
     this.client = options.client ?? 'boston';
     this.baseUrl = (options.baseUrl ?? LEGISTAR_BASE).replace(/\/$/, '');
     this.delayMs = options.delayMs ?? 0;
