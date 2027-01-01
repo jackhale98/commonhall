@@ -216,8 +216,9 @@ where bills stand, the most active topics, and how votes split.
 ## Coverage and data sources
 
 All data comes from official or public-domain sources and refreshes
-automatically. Each section says when its source last updated ("Updated from
-Congress.gov 12 minutes ago"), warns when a source is behind, and, while a source's
+automatically. Each section says when its source was last checked and how new
+its newest record is ("Checked CourtListener 12 minutes ago. Newest decision: Dec 9, 2026."),
+warns when either is behind, and, while a source's
 records are still being copied, says how many we hold of how many; `/status/` lists
 every source.
 

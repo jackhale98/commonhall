@@ -2994,3 +2994,20 @@ the issue is closed when it is over (`scripts/report-health.ts`). The run fails 
 problem is new or the check itself can't run. Known problems stay listed as open issues. The
 issues carry no error text, only a link to the run. This replaces "fails on any problem" in
 §107 and §92.
+
+## 156. A section shows its newest record, not only the last check
+
+The line under each data section (§126) gave the time its job last finished, as "Updated … ago".
+A job can finish cleanly and find nothing: for seven weeks Boston's 311 summaries said "Last
+updated" that morning while their newest request was from November 10 (§152).
+
+- **Two facts.** "Checked CourtListener 12 minutes ago. Newest decision: Dec 9, 2026." The second
+  is the dataset's newest record in `public.data_status`. When the health check finds it older
+  than usual for that source, the line says so in the warning colour and links to `/status/`.
+- **Votes** join the watched datasets (migration 095), flagged after 60 days without one.
+- **Where.** A city's council items and 311 requests carry the line under their own heading, not
+  in the sources note at the bottom of the page.
+- **Not there yet:** a state's bills (the newest change is known for all states together, not for
+  each), and members, committees and budgets, which have no single newest record.
+- The line no longer waits for the record counts, which take a few seconds when nobody has asked
+  lately.

@@ -88,7 +88,7 @@ const rows = cases.map((c) => ({
     The state’s highest court: its decisions settle what state law and the state constitution mean. Open one to read it
     or ask for a public discussion on it.
   </p>
-  <DataFreshness {...SOURCES.stateCourts} />
+  <DataFreshness {...SOURCES.stateCourts} dataset={cases[0] && `court:${cases[0].court_id}`} record="decision" />
   <RecordExplorer
     client:visible
     rows={rows}
