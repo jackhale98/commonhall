@@ -1,7 +1,8 @@
-name: Deploy data Worker
+name: Deploy Workers
 
-# Applies D1 migrations and deploys the data Worker (workers/data, docs/decisions.md
-# §133) to Cloudflare. Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID: without
+# Applies D1 migrations and deploys the data Worker (workers/data, docs/decisions.md §133) to
+# Cloudflare, then the accounts Worker (workers/accounts, §143 and §150), which calls the
+# data Worker's private side and so has to follow it. Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID: without
 # them a fork skips, and any other repository fails, so a Worker that was never deployed
 # doesn't look like a success (docs/decisions.md §136).
 on:
@@ -9,24 +10,28 @@ on:
     branches: [main]
     paths:
       - 'workers/data/**'
+      - 'workers/accounts/**'
       - 'site/src/lib/state-filler.ts'
       - 'site/src/lib/bill-number.ts'
-      - '.github/workflows/deploy-data-worker.yml'
+      - '.github/workflows/deploy-workers.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-data-worker
+  group: deploy-workers
   cancel-in-progress: false
 
 env:
   WRANGLER: wrangler@4.172.1
 
 jobs:
-  deploy:
+  data:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      skip: ${{ steps.config.outputs.skip }}
     # Secrets are given only to the steps that use them (CLAUDE.md rule 8).
     steps:
       - name: Check configuration
@@ -79,3 +84,43 @@ jobs:
           else
             printf '%s' "$STATE_DATA_TOKEN" | npx --yes "$WRANGLER" secret put INGEST_TOKEN
           fi
+
+  accounts:
+    needs: data
+    if: needs.data.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check the key for Pol.is ids
+        env:
+          POLIS_KEY: ${{ secrets.POLIS_KEY }}
+        run: |
+          if [ "${#POLIS_KEY}" -lt 32 ]; then
+            echo "::error::Add a repository secret named POLIS_KEY: at least 32 random characters. Keep it: changing it changes everyone's Pol.is id."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      # The library that checks passkeys is bundled from here, at the lockfile's version.
+      - run: npm ci
+      - name: Apply D1 migrations
+        working-directory: workers/accounts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes "$WRANGLER" d1 migrations apply commonhall-accounts --remote
+      # The secret goes up with the code: the Worker refuses to be deployed without it.
+      - name: Deploy the Worker
+        working-directory: workers/accounts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          POLIS_KEY: ${{ secrets.POLIS_KEY }}
+        run: |
+          file="$(mktemp "$RUNNER_TEMP/secrets.XXXXXX.json")"
+          trap 'rm -f "$file"' EXIT
+          jq -n '{POLIS_KEY: env.POLIS_KEY}' > "$file"
+          npx --yes "$WRANGLER" deploy --secrets-file "$file"

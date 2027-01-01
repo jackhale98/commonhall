@@ -7,15 +7,16 @@
  *   council in recess). Listed and annotated, but they don't fail the run, so one
  *   quiet source doesn't keep the alert red and hide a real failure.
  *
- * With STATE_DATA_URL it also asks the data Worker (state bills in Cloudflare D1) whether it
- * answers, holds bills and is under its size limit; a problem there is a failure.
+ * With STATE_DATA_URL it also asks the data Worker (public data in Cloudflare D1) whether it
+ * answers, holds bills, is under its size limit and still cleans up; with ACCOUNTS_URL, the
+ * accounts Worker the same and whether people can join. A problem there is a failure.
  *
  * Also prints failed function responses from the last hours (pg_net keeps about
  * six), for context.
  *
- *   SUPABASE_DB_URL=… STATE_DATA_URL=… npx tsx scripts/check-health.ts
+ *   SUPABASE_DB_URL=… STATE_DATA_URL=… ACCOUNTS_URL=… npx tsx scripts/check-health.ts
  */
-import { dataWorkerProblem } from '@civic/sync';
+import { dataWorkerProblem, workerHealthProblem } from '@civic/sync';
 import postgres from 'postgres';
 
 async function main() {
@@ -27,14 +28,24 @@ async function main() {
       { kind: string; name: string; label: string; runner: string | null; problem: string; error: string | null }[]
     >`select kind, name, label, runner, problem, error from private.sync_health()`;
     const dataUrl = process.env.STATE_DATA_URL;
-    const worker = dataUrl ? await dataWorkerProblem(dataUrl) : null;
+    const worker = dataUrl ? ((await dataWorkerProblem(dataUrl)) ?? (await workerHealthProblem(dataUrl))) : null;
     if (worker)
       problems.push({
         kind: 'job',
         name: 'data-worker',
-        label: 'Data Worker (bills and roll calls)',
+        label: 'Data Worker (public data and discussions)',
         runner: 'Cloudflare',
         ...worker,
+      });
+    const accountsUrl = process.env.ACCOUNTS_URL;
+    const accounts = accountsUrl ? await workerHealthProblem(accountsUrl) : null;
+    if (accounts)
+      problems.push({
+        kind: 'job',
+        name: 'accounts-worker',
+        label: 'Accounts Worker (sign-in and follows)',
+        runner: 'Cloudflare',
+        ...accounts,
       });
     const failed = await sql<{ status_code: number | null; n: number }[]>`
       select status_code, count(*)::int as n from net._http_response

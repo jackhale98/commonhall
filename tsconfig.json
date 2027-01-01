@@ -23,6 +23,7 @@
     "packages/*/test-db/**/*.ts",
     "scripts/**/*.ts",
     "supabase/tests/**/*.ts",
+    "workers/*.d.ts",
     "workers/*/src/**/*.ts",
     "workers/*/test/**/*.ts",
     "vitest.config.ts"

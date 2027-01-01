@@ -1,0 +1,10 @@
+{
+  "name": "@commonhall/accounts-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker for accounts: passkeys, sessions and follows, in a database of its own (docs/accounts-security.md).",
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.1"
+  }
+}

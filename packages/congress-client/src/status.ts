@@ -70,8 +70,8 @@ const SENT_BACK = [
 ];
 const REFERRED = [/^referred to\b/i, /\breferred to the (house )?(committee|subcommittee)/i];
 const PRESENTED = [/^presented to president/i];
-const SIGNED = [/^signed by president/i];
-const LAW = [/^became (public|private) law/i, /^became law without signature/i];
+// A bill is law once it is signed. Its number ("Became Public Law No: …") follows a day or more later.
+const LAW = [/^signed by president/i, /^became (public|private) law/i, /^became law without signature/i];
 const VETO = [/^vetoed by president/i, /^pocket vetoed by president/i];
 const OVERRIDE = [/passed (house|senate) over veto/i, /over the president'?s veto/i];
 
@@ -111,7 +111,7 @@ export function deriveStatus(billType: string, actions: StatusAction[]): BillSta
       // Override votes are followed by a "Became Public Law" action once both chambers succeed.
       continue;
     }
-    if (any(PRESENTED, text) || any(SIGNED, text)) {
+    if (any(PRESENTED, text)) {
       presented = true;
       continue;
     }

@@ -8,10 +8,10 @@ import type { D1Database, D1PreparedStatement, D1Result } from '../src/d1.ts';
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url);
 
-export function testDb(): D1Database & { raw: DatabaseSync } {
+export function testDb(migrations: URL = MIGRATIONS): D1Database & { raw: DatabaseSync } {
   const raw = new DatabaseSync(':memory:');
   raw.exec('pragma foreign_keys = on');
-  for (const file of readdirSync(MIGRATIONS).sort()) raw.exec(readFileSync(new URL(file, MIGRATIONS), 'utf8'));
+  for (const file of readdirSync(migrations).sort()) raw.exec(readFileSync(new URL(file, migrations), 'utf8'));
 
   const statement = (query: string, values: unknown[] = []): D1PreparedStatement & { exec(): D1Result<never> } => {
     const exec = () => {
@@ -45,4 +45,22 @@ export function testDb(): D1Database & { raw: DatabaseSync } {
       }
     },
   };
+}
+
+/** Store a row, with something in every other column that needs a value. */
+export function put(db: ReturnType<typeof testDb>, table: string, values: Record<string, string | number>): void {
+  const columns = db.raw.prepare(`select name, type, "notnull" as needed, dflt_value, pk from pragma_table_info(?)`);
+  const row: Record<string, string | number> = { ...values };
+  for (const c of columns.all(table) as {
+    name: string;
+    type: string;
+    needed: number;
+    dflt_value: unknown;
+    pk: number;
+  }[])
+    if (c.needed && c.dflt_value === null && !(c.name in row)) row[c.name] = /text/i.test(c.type) ? 'x' : 0;
+  const names = Object.keys(row);
+  db.raw
+    .prepare(`insert into ${table} (${names.join(', ')}) values (${names.map(() => '?').join(', ')})`)
+    .run(...Object.values(row));
 }

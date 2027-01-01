@@ -1,7 +1,7 @@
 # CommonHall's data Worker (docs/decisions.md §133). Deployed by
-# .github/workflows/deploy-data-worker.yml with a pinned Wrangler.
+# .github/workflows/deploy-workers.yml with a pinned Wrangler.
 name = "commonhall-data"
-main = "src/index.ts"
+main = "src/main.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 
@@ -23,6 +23,24 @@ namespace_id = "2001"
   [ratelimits.simple]
   limit = 120
   period = 60
+
+# Asking for a discussion, a minute, per client network. An hour of it stays under what everyone
+# may ask together (src/discussions.ts).
+[[ratelimits]]
+name = "ASK_LIMITER"
+namespace_id = "2005"
+
+  [ratelimits.simple]
+  limit = 4
+  period = 60
+
+# The site's pages, the only ones that may ask for a discussion or send a list for the feed.
+[vars]
+SITE_ORIGIN = "https://commonhall.org"
+
+# Old requests for discussions are deleted every hour.
+[triggers]
+crons = ["41 * * * *"]
 
 # Errors only: a request's address can list the state bills someone follows (?ids=), and an
 # invocation log or trace would keep it beside their IP address.

@@ -13,6 +13,29 @@ export interface DataWorkerProblem {
   error: string | null;
 }
 
+/**
+ * A Worker's own /health: whether it answers and its hourly clean-up still runs (and, for
+ * accounts, whether people can join). Null when all is well.
+ */
+export async function workerHealthProblem(
+  baseUrl: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<DataWorkerProblem | null> {
+  try {
+    const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/health`, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = (await response.json().catch(() => ({}))) as { ok?: boolean; cleanUp?: boolean; signUp?: boolean };
+    if (response.ok && body.ok === true) return null;
+    if (body.cleanUp === false) return { problem: 'hourly clean-up stopped', error: null };
+    if (body.signUp === false) return { problem: 'too many new accounts today: nobody can join', error: null };
+    return { problem: 'not answering', error: `HTTP ${response.status}` };
+  } catch (error) {
+    return { problem: 'not answering', error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /** Asks for the number of bills held, as a build does. Null when all is well. */
 export async function dataWorkerProblem(
   baseUrl: string,

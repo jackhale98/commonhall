@@ -218,12 +218,14 @@ export async function syncSupremeCourt(
       if (await upsertIfChanged(run.sql, 'public.scotus_cases', ['cluster_id'], row)) run.rowsWritten++;
       if (!cursor.newest || row.date_filed > cursor.newest) cursor.newest = row.date_filed;
     }
-    // A revision stored before its original arrived gives way to it.
+    // A revision stored before its original arrived gives way to it, unless people discuss it.
     const dropped = await run.sql`
       delete from public.scotus_cases r
        where r.revision
          and exists (select 1 from public.scotus_cases o
                       where not o.revision and o.term = r.term and o.docket_number = r.docket_number)
+         and not exists (select 1 from private.kept_items k
+                          where k.target_type = 'scotus_case' and k.target_id = r.cluster_id::text)
       returning 1`;
     run.rowsWritten += dropped.length;
     return seen;

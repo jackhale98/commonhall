@@ -2712,6 +2712,28 @@ plain line: they have no path to show.
   recompute it only when the bill has moved since the build, from the actions the timeline
   already reads. Screen readers get an ordered list that names the chamber at each step.
 
+## 143. Everything moves to Cloudflare, and accounts are passkeys only
+
+Amends §127 (email link beside passkeys) and extends §133 (state data in D1). The site has
+one user, so nothing has to be carried across, and one platform removes the joins between
+two. Order: state data, the other public data, then accounts; Supabase and its email go
+last. Each switch on the live site is approved by the owner first.
+
+- **Passkeys only.** §127 kept email because Supabase needs a signed-in session to add a
+  passkey, and for recovery. A Worker of our own needs neither: signing up is making a
+  passkey, and a recovery code replaces the email. The price is that someone who loses both
+  loses the account.
+- **Accounts have their own Worker and database** and hold as little as possible: see
+  [accounts-security.md](accounts-security.md). Saved districts stay on the device, and the
+  Pol.is id is worked out from the account number with a secret instead of being stored.
+- **`@simplewebauthn/server`** checks passkeys, pinned to one version. Checking signatures
+  is not code to write ourselves.
+- **Maintainers are a flag set by SQL.** No route grants it, and using the recovery code
+  takes it away. The accounts Worker checks the flag and a recent passkey, then calls the
+  data Worker through a private service binding.
+- **Passkeys belong to `commonhall.org`**, because the pages that ask for them are there. The
+  price is that no pages may be hosted on its subdomains.
+
 ## 144. Maintainers can delete a discussion, and long pages are easier to scan
 
 - **Delete is for tests and mistakes; Close is for real discussions.** The admin page says
@@ -2868,3 +2890,46 @@ status page's `data_status` and `data_coverage`.
 - Checked on December 31, 2026 against a full copy: every row and column of the 43 tables and
   the members the same; the same 11,703 pages, differing only in the order of items that tie;
   the same matches for ten council searches but one (a word stem).
+
+## 150. Accounts, follows, the feed and discussions leave Supabase
+
+**In two steps:** the Workers first, then the site, once they are seen to work.
+
+The last thing visitors used Supabase for, and the switch §143 planned: the site signs people in
+through the accounts Worker, and discussions live with the data Worker. Supabase keeps the sync
+jobs, `data_status`, `data_coverage` and the two functions pages call (address lookups and
+loading an old bill). Reverses §127 (emailed links), and the parts of §16, §17 and §145 about
+where requests are stored.
+
+- **Nothing was carried over.** The site had one user, who agreed to start again.
+- **The feed is a question with the answer thrown away.** The page sends the follows to the data
+  Worker, without the account, and gets a page of entries. The alternative, the accounts Worker
+  reading the public data, would have joined the two databases it is the point to keep apart.
+  Votes and discussions come from their own tables, other changes from `feed_events`, which
+  `sync-public-data` copies. On the full data, 500 follows take about 10 ms.
+- **What is new is remembered by the browser**, as the entries shown last time, not by a time
+  kept on the server. An entry that reaches us late still shows as new. The price is that a
+  second device has its own idea of what is new.
+- **Districts stay on the device.** Saving them to an account is gone. Residency is checked in
+  the browser, as before, against the remembered place.
+- **Asking for a discussion is the same signed in or out:** a random number for each item, kept
+  by the browser, for 180 days. One number per browser, as before, would have tied together
+  everything a browser asked about.
+- **The syncs still can't delete what people follow** (CLAUDE.md rule 5). `sync-public-data`
+  first asks the data Worker what is followed, discussed or asked about, and keeps the answer in
+  `private.kept_targets`, which the jobs that delete check. If the question fails, the old list
+  stays, the data still goes, and the job reports the failure. Following an item hands it over at
+  once; stopping, within the hour. Only items the public data has are listed, so made-up ids can't
+  fill either database.
+- **Follows no longer give an item a prebuilt page**, only discussions do. Anyone can make
+  accounts, so follows could grow the site; followed items open through the shared page.
+- **The browser can't see its own session**, so it keeps a note that there is one. Without the
+  note, pages ask the accounts Worker nothing. With a wrong one, one request corrects it.
+- **A recovery code is replaced only once its owner says the new one is saved.** Replacing it when
+  it was made would have left anyone whose connection dropped with a dead code on paper, and no
+  other way in.
+- **Both Workers deploy from one workflow**, the data Worker first, because the accounts Worker
+  calls it. `POLIS_KEY` is uploaded with the code.
+- **The health check asks each Worker's `/health`**, which fails when its hourly clean-up stopped
+  or, for accounts, when nobody can join.
+- supabase-js is gone from the site, and with it the only place a script could read a session.

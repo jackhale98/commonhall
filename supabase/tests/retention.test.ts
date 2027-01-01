@@ -24,8 +24,15 @@ describe('trim_past_congresses', () => {
   });
 
   it('waits two months into a new Congress, then keeps bills people follow, discuss or a committee reported', async () => {
-    const ids = [9101, 9102, 9103, 9104, 9105].map((n) => `119-hr-${n}`);
-    const [plain, followed, requested, reported, voted] = ids as [string, string, string, string, string];
+    const ids = [9101, 9102, 9103, 9104, 9105, 9106].map((n) => `119-hr-${n}`);
+    const [plain, followed, requested, reported, voted, there] = ids as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
     await sql`delete from public.bills where id = any(${ids})`;
     for (const id of ids) {
       await sql`insert into public.bills (id, congress, bill_type, number, title, status)
@@ -37,6 +44,8 @@ describe('trim_past_congresses', () => {
     await sql`insert into public.follows (user_id, target_type, target_id) values (${user}, 'bill', ${followed})`;
     await sql`insert into public.discussion_requests_anon (client_id, target_type, target_id)
               values (gen_random_uuid(), 'bill', ${requested})`;
+    // Followed in Cloudflare, where follows are now kept (migration 093).
+    await sql`insert into private.kept_targets (target_type, target_id) values ('bill', ${there}) on conflict do nothing`;
     await sql`insert into public.votes (id, chamber, congress, session, roll_number, bill_id)
               values ('house-119-2-9999', 'house', 119, 2, 9999, ${voted})`;
     const left = async () =>
@@ -52,7 +61,7 @@ describe('trim_past_congresses', () => {
           await tx`select private.trim_past_congresses('2027-04-05T04:17:00Z')`;
           const after = await tx<{ bill_id: string }[]>`
             select bill_id from public.bill_actions where bill_id = any(${ids}) order by 1`;
-          expect(after.map((r) => r.bill_id)).toEqual([followed, requested, reported, voted]);
+          expect(after.map((r) => r.bill_id)).toEqual([followed, requested, reported, voted, there]);
           throw new Error('roll back');
         })
         .catch((error: Error) => {

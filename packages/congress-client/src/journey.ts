@@ -77,6 +77,7 @@ function stepOf(text: string, origin: 'house' | 'senate', passed: Set<Place>): O
     return null;
   }
   if (/^presented to president/i.test(text)) return { place: 'president', label: 'Sent', state: 'done' };
+  if (/^signed by president/i.test(text)) return { place: 'president', label: 'Signed', state: 'done' };
   if (/^(pocket )?vetoed by president/i.test(text)) return { place: 'president', label: 'Vetoed', state: 'no' };
   if ((m = /^became (?:public|private) law no: (\S+?)\.?$/i.exec(text)))
     return { place: 'president', label: `Law ${m[1]}`, state: 'done' };
@@ -124,6 +125,9 @@ export function billJourney(billType: string, status: BillStatus, actions: Journ
   // "Sent" says nothing once the President has decided.
   const sent = steps.findIndex((s) => s.label === 'Sent');
   if (sent >= 0 && steps.slice(sent + 1).some((s) => s.place === 'president')) steps.splice(sent, 1);
+  // "Signed" stands until the law has its number.
+  const signed = steps.findIndex((s) => s.label === 'Signed');
+  if (signed >= 0 && steps.some((s) => s.label.startsWith('Law '))) steps.splice(signed, 1);
   const last = steps.at(-1);
   if (!last) return [];
   // The House's own line doesn't always say it changed a Senate bill; the answer to it does.

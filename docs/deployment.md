@@ -133,9 +133,10 @@ New repository secret). Repository secrets, not environment secrets:
 | `SUPABASE_DB_PASSWORD` | the database password | chosen when creating the project; reset under Project Settings → Database | Deploy Supabase |
 | `SUPABASE_DB_URL` | the **session pooler** connection string, password filled in (URL-encode any special characters in the password) | Connect (top of the dashboard) → Session pooler | Deploy Supabase (migrations), Backfill, Load council districts, Load Supreme Court Database |
 | `CONGRESS_API_KEY` | your Congress.gov key | the email from [api.congress.gov/sign-up](https://api.congress.gov/sign-up/) | Backfill |
-| `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** on your account, and **Workers Routes: Edit** and **DNS: Edit** for the site's zone only (for `data.<domain>`) | Cloudflare dashboard → My Profile → API Tokens → Create Token | Deploy data Worker |
-| `CLOUDFLARE_ACCOUNT_ID` | your Cloudflare account id | Cloudflare dashboard → Workers & Pages → Account details | Deploy data Worker |
-| `STATE_DATA_TOKEN` | any long random string (`openssl rand -hex 32`); the same value goes in the Supabase function secret of that name (step 5) | you make it | Deploy data Worker (sets it on the Worker), Copy state data to D1 |
+| `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** on your account, and **Workers Routes: Edit** and **DNS: Edit** for the site's zone only (for `data.<domain>` and `accounts.<domain>`) | Cloudflare dashboard → My Profile → API Tokens → Create Token | Deploy Workers |
+| `CLOUDFLARE_ACCOUNT_ID` | your Cloudflare account id | Cloudflare dashboard → Workers & Pages → Account details | Deploy Workers |
+| `STATE_DATA_TOKEN` | any long random string (`openssl rand -hex 32`); the same value goes in the Supabase function secret of that name (step 5) | you make it | Deploy Workers (sets it on the Worker), Copy state data to D1 |
+| `POLIS_KEY` | another long random string (`openssl rand -hex 32`). Keep a copy: with a new one, everybody becomes a new participant in Pol.is | you make it | Deploy Workers (sets it on the accounts Worker) |
 
 **e. Variables** (same page → **Variables** tab → New repository variable). These
 are public by design: they are compiled into the site and visible to anyone.
@@ -169,7 +170,7 @@ Nothing that starts with `PUBLIC_` may ever hold a secret.
 | Load Supreme Court Database | monthly (3rd, 07:41 UTC) and manually | `SUPABASE_DB_URL` |
 | Load Middletown agendas | 11:37 UTC daily and manually | `SUPABASE_DB_URL` (installs `pdftotext`) |
 | Sync health | every 6 hours (01:13, 07:13, 13:13, 19:13 UTC) and manually | `SUPABASE_DB_URL`; optional `HEARTBEAT_URL` |
-| Deploy data Worker | push to `main` touching `workers/data/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `STATE_DATA_TOKEN` (fails without them; a fork without the first two skips) |
+| Deploy Workers | push to `main` touching `workers/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `STATE_DATA_TOKEN` and `POLIS_KEY` (fails without them; a fork without the first two skips) |
 | Copy state data to D1 | manually, once, after the first Worker deploy | `SUPABASE_DB_URL`, `STATE_DATA_TOKEN` |
 
 **Sync health** is how you hear that something broke. It fails when a job's last run

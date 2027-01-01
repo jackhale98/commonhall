@@ -14,9 +14,10 @@ Settings → Secrets and variables → Actions → Secrets. Private; workflows o
 | `SUPABASE_DB_PASSWORD` | for Deploy Supabase | `supabase-deploy.yml` | Database password; used by `supabase link` and `db push` |
 | `SUPABASE_DB_URL` | for Deploy Supabase, Backfill, Load council districts and Load Supreme Court Database | `supabase-deploy.yml` (migrations), `backfill.yml`, `load-districts.yml`, `load-scdb.yml` | Session pooler string (IPv4), port 5432; URL-encode special characters in the password |
 | `CONGRESS_API_KEY` | for Backfill | `backfill.yml` | Congress.gov key |
-| `CLOUDFLARE_API_TOKEN` | for Deploy data Worker | `deploy-data-worker.yml` | Workers Scripts, D1 and Workers Routes: Edit on the account; Zone DNS: Edit on the site's zone |
-| `CLOUDFLARE_ACCOUNT_ID` | for Deploy data Worker | `deploy-data-worker.yml` | Cloudflare account id |
-| `STATE_DATA_TOKEN` | for Deploy data Worker and Copy state data to D1 | `deploy-data-worker.yml`, `copy-state-data.yml` | The data Worker's ingest token; the same value as the Supabase secret |
+| `CLOUDFLARE_API_TOKEN` | for Deploy Workers | `deploy-workers.yml` | Workers Scripts, D1 and Workers Routes: Edit on the account; Zone DNS: Edit on the site's zone |
+| `CLOUDFLARE_ACCOUNT_ID` | for Deploy Workers | `deploy-workers.yml` | Cloudflare account id |
+| `STATE_DATA_TOKEN` | for Deploy Workers and Copy state data to D1 | `deploy-workers.yml`, `copy-state-data.yml` | The data Worker's ingest token; the same value as the Supabase secret |
+| `POLIS_KEY` | for Deploy Workers | `deploy-workers.yml` | At least 32 random characters (`openssl rand -hex 32`). Makes each person's Pol.is ids. Keep it: a new one makes everybody a new participant |
 
 Deploy Supabase skips itself if any of its three secrets is missing. The token is
 used by `supabase link` and `supabase functions deploy`; `supabase db push`
@@ -34,6 +35,7 @@ the site.
 | `PUBLIC_SUPABASE_URL` | for the live site | `deploy.yml` (build) | Empty: the site builds in demo mode |
 | `PUBLIC_SUPABASE_ANON_KEY` | for the live site | `deploy.yml` (build) | Publishable (anon) key; safe only because RLS is on everywhere |
 | `PUBLIC_STATE_DATA_URL` | for all public data | `deploy.yml` (build), `sync-health.yml` | The data Worker's address. Unset: `https://data.commonhall.org` in CommonHall's own repository, no public data in a fork |
+| `PUBLIC_ACCOUNTS_URL` | for accounts | `sync-health.yml` | The accounts Worker's address. Unset: `https://accounts.commonhall.org` in CommonHall's own repository, no accounts in a fork |
 | `PUBLIC_SITE_NAME` | no | `deploy.yml` (build) | Default "CommonHall" |
 | `PUBLIC_OPEN_PARTICIPATION` | no | `deploy.yml` (build) | Open (anyone may vote and write); `false` requires sign-in and enforces residency |
 | `PUBLIC_POLIS_SITE_ID` | no | `deploy.yml` (build) | Turns on the discussion embed |

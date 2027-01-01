@@ -2,11 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PUBLIC_DATA_JOB,
   PublicDataClient,
+  keptTargets,
   runJob,
   sendPublicData,
   type PublicDataCursor,
   type Sql,
 } from '@civic/sync';
+import { addFollowed, dropUnfollowed } from '../../workers/data/src/discussions.ts';
 import worker from '../../workers/data/src/index.ts';
 import { COPIED, tableOf } from '../../workers/data/src/tables.ts';
 import { testDb } from '../../workers/data/test/sqlite.ts';
@@ -154,6 +156,37 @@ describe('sync-public-data', () => {
 
     await sql`select private.queue_all_public_data()`;
     expect(await send()).toMatchObject({ status: 'ok', rowsWritten: 0 });
+  });
+
+  it('learns what the syncs here must keep, and forgets what nobody follows', async () => {
+    const kept = async () =>
+      (await sql<{ id: string }[]>`select target_id as id from private.kept_targets order by 1`).map((r) => r.id);
+    const bill = { type: 'bill', id: '119-hr-1' };
+    d1.raw
+      .exec(`insert or ignore into bills (id, congress, bill_type, number, title, status) values ('119-hr-1', 119, 'hr', 1, 'x', 'introduced');
+      insert or ignore into members (bioguide_id, name) values ('Z000001', 'x')`);
+    await addFollowed(d1, [bill, { type: 'member', id: 'Z000001' }]);
+    expect((await send()).status).toBe('ok');
+    expect(await kept()).toEqual(['119-hr-1', 'Z000001']);
+    expect([...(await keptTargets(sql, 'member'))]).toContain('Z000001');
+    expect([...(await keptTargets(sql, 'member', ['Z000002']))]).toEqual([]);
+    d1.raw.exec('update followed_targets set named_at = 0');
+    await addFollowed(d1, [bill]);
+    await dropUnfollowed(d1, Date.now());
+    await send();
+    expect(await kept()).toEqual(['119-hr-1']);
+  });
+
+  it('still sends the data, keeps the old list and says so when that list can’t be read', async () => {
+    const before = await sql`select * from private.kept_targets order by 1, 2`;
+    const broken = Object.create(client, {
+      kept: { value: () => Promise.reject(new Error('no list')) },
+    }) as PublicDataClient;
+    await sql`update public.state_sessions set name = name || ' (renamed)' where state = 'MA' and identifier = '194th'`;
+    expect(await queued()).toHaveLength(1);
+    expect(await send(broken)).toMatchObject({ status: 'error', reason: expect.stringContaining('no list') });
+    expect(await queued()).toEqual([]);
+    expect(await sql`select * from private.kept_targets order by 1, 2`).toEqual(before);
   });
 
   it('answers the budget views as Supabase does', async () => {

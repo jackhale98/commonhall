@@ -473,9 +473,9 @@ const FIRST_CLASS_DETAIL = ['actions', 'votes', 'abstracts'];
 async function stateOrder(sql: Sql, cursor: StateCursor, only?: string[]): Promise<string[]> {
   const wanted = await sql<{ state: string; n: number }[]>`
     select state, count(*)::int as n from (
-      select b.state from public.follows f join public.state_bills b on f.target_type = 'state_bill' and b.id = f.target_id
+      select b.state from private.kept_items f join public.state_bills b on f.target_type = 'state_bill' and b.id = f.target_id
       union all
-      select l.state from public.follows f join public.state_legislators l on f.target_type = 'state_legislator' and l.id = f.target_id
+      select l.state from private.kept_items f join public.state_legislators l on f.target_type = 'state_legislator' and l.id = f.target_id
       union all
       select state from public.profiles where state is not null
     ) s group by state`;

@@ -9,10 +9,16 @@
  * - POST /v1/ingest/...: writes from Supabase's syncs, only with the INGEST_TOKEN secret
  *   as a bearer token. The token lives in this Worker's secrets and the sync's, never
  *   in the site (rule 2).
+ * - POST /v1/feed and /v1/discussion-requests: from the site's own pages (§150). The feed
+ *   answers a list of follows and keeps none of it.
+ * - main.ts adds the private calls for maintainers' discussions.
  */
+import { clientKey, readText } from './client.ts';
 import type { D1Database } from './d1.ts';
 import { ingestCongress, type CongressBatch } from './congress-ingest.ts';
 import { CONGRESS_PARAMS, congressCoverage, readCongress } from './congress-read.ts';
+import { cleanUp, cleanUpRuns, discussionState, item, keptTargets, request as askFor } from './discussions.ts';
+import { feed } from './feed.ts';
 import { IngestError, ingestBills, type BillBatchItem } from './ingest.ts';
 import { ingestPublic, publicCounts, type PublicBatch } from './public-ingest.ts';
 import { MATTER_PARAMS, QueryError, localMatters, readTable, tableParams } from './public-read.ts';
@@ -37,6 +43,10 @@ export interface Env {
   DB: D1Database;
   INGEST_TOKEN?: string;
   READ_LIMITER?: RateLimiter;
+  /** Asking for a discussion: the one thing anyone may write. */
+  ASK_LIMITER?: RateLimiter;
+  /** The one origin whose pages may send the POSTs above. */
+  SITE_ORIGIN?: string;
 }
 
 interface Ctx {
@@ -59,6 +69,10 @@ const OCD_PERSON = /^ocd-person\/[0-9a-f-]{36}$/;
 const MAX_AGE = 300;
 /** What each session holds and the notable bills: read whole, once per build. */
 const BUILD_MAX_AGE = 3600;
+/** Discussions: a maintainer who opens or closes one expects to see it. */
+const LIVE_MAX_AGE = 30;
+/** 500 follows fit in about 35 kB. */
+const MAX_BODY = 64 * 1024;
 
 function json(body: unknown, status = 200, maxAge = 0): Response {
   return new Response(JSON.stringify(body), {
@@ -75,6 +89,7 @@ function json(body: unknown, status = 200, maxAge = 0): Response {
 /** The parameters each read uses. */
 const PARAMS: Record<string, string[]> = {
   ...CONGRESS_PARAMS,
+  '/v1/discussion-state': ['type', 'id'],
   '/v1/local-matters': MATTER_PARAMS,
   '/v1/state-bills': ['ids', 'state', 'session', 'identifiers', 'q', 'limit', 'offset'],
   '/v1/state-bill': ['id'],
@@ -178,15 +193,23 @@ export async function read(env: Env, url: URL): Promise<Response | null> {
       return json({ rows: await notableBills(db) }, 200, BUILD_MAX_AGE);
     case '/v1/coverage':
       return json(await coverage(db), 200, BUILD_MAX_AGE);
-    case '/health':
-      return json({ ok: true });
+    case '/health': {
+      const ok = await cleanUpRuns(db);
+      return json({ ok, cleanUp: ok }, ok ? 200 : 503);
+    }
+    case '/v1/discussion-state':
+      return json(
+        await discussionState(db, item(url.searchParams.get('type'), url.searchParams.get('id'))),
+        200,
+        LIVE_MAX_AGE,
+      );
     case '/v1/local-matters':
       return json(await localMatters(db, url), 200, MAX_AGE);
     default: {
       const table = tablePath(url);
       if (table !== null) {
         const answer = await readTable(db, table, url);
-        return answer ? json(answer, 200, MAX_AGE) : null;
+        return answer ? json(answer, 200, table === 'published_discussions' ? LIVE_MAX_AGE : MAX_AGE) : null;
       }
       const answer = await readCongress(db, url);
       if (!answer) return null;
@@ -219,6 +242,9 @@ async function ingest(env: Env, url: URL, request: Request): Promise<Response> {
         return json(await ingestPublic(env.DB, body as PublicBatch));
       case '/v1/ingest/public-counts':
         return json({ counts: await publicCounts(env.DB) });
+      case '/v1/ingest/kept':
+        // What the syncs must not delete (CLAUDE.md rule 5).
+        return json({ targets: await keptTargets(env.DB) });
       case '/v1/ingest/coverage':
         // The sync's own read of what is stored, uncached (data_coverage in Supabase).
         return json(await coverage(env.DB));
@@ -231,7 +257,41 @@ async function ingest(env: Env, url: URL, request: Request): Promise<Response> {
   }
 }
 
+const tooMany = () => {
+  const refused = json({ error: 'too many requests' }, 429);
+  refused.headers.set('retry-after', '60');
+  return refused;
+};
+
+/** The two POSTs the site's pages make. */
+async function fromPage(env: Env, url: URL, request: Request): Promise<Response> {
+  const asking = url.pathname === '/v1/discussion-requests';
+  if (!asking && url.pathname !== '/v1/feed') return json({ error: 'not found' }, 404);
+  // Another site's page must not ask for discussions in its visitors' names.
+  if (env.SITE_ORIGIN && request.headers.get('origin') !== env.SITE_ORIGIN)
+    return json({ error: 'this only answers the CommonHall site' }, 403);
+  const limiter = asking ? env.ASK_LIMITER : env.READ_LIMITER;
+  if (limiter && !(await limiter.limit({ key: clientKey(request) })).success) return tooMany();
+  const text = await readText(request, MAX_BODY);
+  if (text === null) return json({ error: 'too large' }, 413);
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return bad('body must be a JSON object');
+  if (!asking) return json(await feed(env.DB, body as Record<string, unknown>));
+  const asked = await askFor(env.DB, body as Record<string, unknown>);
+  if (asked === 'unknown') return json({ error: 'not found' }, 404);
+  return asked === 'ok' ? json({ ok: true }) : tooMany();
+}
+
 export default {
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await cleanUp(env.DB);
+  },
+
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const url = new URL(request.url);
     try {
@@ -244,11 +304,13 @@ export default {
           status: 204,
           headers: {
             'access-control-allow-origin': '*',
-            'access-control-allow-methods': 'GET',
+            'access-control-allow-methods': 'GET, POST',
+            'access-control-allow-headers': 'content-type',
             'access-control-max-age': '86400',
           },
         });
       }
+      if (request.method === 'POST') return await fromPage(env, url, request);
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
       const cache = (globalThis as unknown as { caches?: { default?: EdgeCache } }).caches?.default;
@@ -257,13 +319,8 @@ export default {
       if (hit) return hit;
 
       if (env.READ_LIMITER) {
-        const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-        const { success } = await env.READ_LIMITER.limit({ key: ip });
-        if (!success) {
-          const refused = json({ error: 'too many requests' }, 429);
-          refused.headers.set('retry-after', '60');
-          return refused;
-        }
+        const { success } = await env.READ_LIMITER.limit({ key: clientKey(request) });
+        if (!success) return tooMany();
       }
       const response = (await read(env, url)) ?? json({ error: 'not found' }, 404, 60);
       if (cache && response.status < 500 && response.headers.get('cache-control')?.startsWith('public')) {

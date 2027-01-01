@@ -1,0 +1,83 @@
+# CommonHall's accounts Worker (docs/accounts-security.md). Its database is its own: no
+# other Worker has a binding to it, and it has none to the public data.
+#
+# Deployed by .github/workflows/deploy-workers.yml, after the data Worker. Another
+# deployment creates its own database and puts its id below (docs/deployment.md, step 7).
+name = "commonhall-accounts"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "accounts.commonhall.org", custom_domain = true }]
+
+[vars]
+SITE_ORIGIN = "https://commonhall.org"
+# Any page on a commonhall.org subdomain can ask for these passkeys, so none may be hosted
+# there (docs/accounts-security.md). Changing this makes every passkey useless.
+RP_ID = "commonhall.org"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "commonhall-accounts"
+database_id = "d7c1dfa3-ebe9-473a-a53b-d546f9de3d08"
+migrations_dir = "migrations"
+
+# The data Worker's private side, for maintainers' discussions (src/admin.ts).
+[[services]]
+binding = "DISCUSSIONS"
+service = "commonhall-data"
+entrypoint = "Maintenance"
+
+# Per client network, a minute, in each Cloudflare location (CLAUDE.md rule 7).
+[[ratelimits]]
+name = "SIGN_IN_LIMITER"
+namespace_id = "2002"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+# New accounts, a minute, for a wider network (an IPv6 /48): all share a limit for the day.
+[[ratelimits]]
+name = "SIGN_UP_LIMITER"
+namespace_id = "2004"
+
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
+[[ratelimits]]
+name = "API_LIMITER"
+namespace_id = "2003"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+# Following and unfollowing, which write.
+[[ratelimits]]
+name = "FOLLOW_LIMITER"
+namespace_id = "2006"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+# A deploy without it fails: it makes the Pol.is ids (src/crypto.ts).
+[secrets]
+required = ["POLIS_KEY"]
+
+# Expired sessions and unanswered challenges are deleted every hour.
+[triggers]
+crons = ["23 * * * *"]
+
+# Errors only. Invocation logs and traces would record who called what, and from where.
+[observability]
+enabled = true
+
+  [observability.logs]
+  enabled = true
+  invocation_logs = false
+
+  [observability.traces]
+  enabled = false
