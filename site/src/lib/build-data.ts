@@ -85,6 +85,7 @@ import { voteAbout } from './votes';
 import { shownCongress } from './congress';
 import { committeeSlug } from '@civic/congress-client/boston-committees';
 import { inList, rpc, select as restSelect, selectAll as restSelectAll, type Params } from './rest';
+import { dataStatus } from './data-status';
 import type { CoverageRow } from './freshness';
 import type { StatusRow } from './status';
 import {
@@ -1323,14 +1324,13 @@ async function rpcWithRetry<T>(fn: string): Promise<T | null> {
   return null;
 }
 
-/** Each update job's last clean run and any problem (public.data_status), once per build. */
-export const loadDataStatus = memo(async (): Promise<StatusRow[]> => {
-  if (DEMO) return [];
-  return (await rpcWithRetry<StatusRow[]>('data_status')) ?? [];
+const dataStatusOnce = memo(async () => {
+  const { status, coverage } = dataStatus(rpcWithRetry);
+  return { status: await status, coverage: await coverage };
 });
 
-/** Record counts against upstream totals (public.data_coverage), once per build; empty before migration 075. */
-export const loadDataCoverage = memo(async (): Promise<CoverageRow[]> => {
-  if (DEMO) return [];
-  return (await rpcWithRetry<CoverageRow[]>('data_coverage')) ?? [];
-});
+/** Each update job's last clean run and any problem, once per build. */
+export const loadDataStatus = async (): Promise<StatusRow[]> => (DEMO ? [] : (await dataStatusOnce()).status);
+
+/** Record counts against upstream totals, once per build. */
+export const loadDataCoverage = async (): Promise<CoverageRow[]> => (DEMO ? [] : (await dataStatusOnce()).coverage);

@@ -16,7 +16,8 @@ Settings → Secrets and variables → Actions → Secrets. Private; workflows o
 | `CONGRESS_API_KEY` | for Backfill | `backfill.yml` | Congress.gov key |
 | `CLOUDFLARE_API_TOKEN` | for Deploy Workers | `deploy-workers.yml` | Workers Scripts, D1 and Workers Routes: Edit on the account; Zone DNS: Edit on the site's zone |
 | `CLOUDFLARE_ACCOUNT_ID` | for Deploy Workers | `deploy-workers.yml` | Cloudflare account id |
-| `STATE_DATA_TOKEN` | for Deploy Workers and Copy state data to D1 | `deploy-workers.yml`, `copy-state-data.yml` | The data Worker's ingest token; the same value as the Supabase secret |
+| `STATE_DATA_TOKEN` | for Deploy Workers and Copy state data to D1 | `deploy-workers.yml`, `copy-state-data.yml`, `sync-health.yml` (why a job on Cloudflare failed) | The data Worker's ingest token; the same value as the Supabase secret |
+| `OPENSTATES_API_KEY` | for Deploy Workers | `deploy-workers.yml` | The same Open States key as the Supabase secret; the sync Worker reads state bills with it |
 | `POLIS_KEY` | for Deploy Workers | `deploy-workers.yml` | At least 32 random characters (`openssl rand -hex 32`). Makes each person's Pol.is ids. Keep it: a new one makes everybody a new participant |
 
 Deploy Supabase skips itself if any of its three secrets is missing. The token is
@@ -60,7 +61,7 @@ Dashboard → Edge Functions → Secrets, or `supabase secrets set NAME=value`.
 | Name | Required | Used by | Default |
 | --- | --- | --- | --- |
 | `CONGRESS_API_KEY` | yes | `sync-federal`, `sync-members`, `fetch-on-demand` | |
-| `OPENSTATES_API_KEY` | yes for state data | `sync-state`, `geocode` | |
+| `OPENSTATES_API_KEY` | yes for state data | `geocode`, `sync-state` | |
 | `SYNC_SECRET` | yes | every scheduled function | Must equal the Vault `sync_secret` |
 | `SITE_ORIGINS` | recommended | public functions (CORS) | any origin |
 | `COURTLISTENER_TOKEN` | yes for the Supreme Court page | `sync-scotus` | free token from courtlistener.com (profile → API) |
@@ -69,7 +70,7 @@ Dashboard → Edge Functions → Secrets, or `supabase secrets set NAME=value`.
 | `COMMITTEES_RUN_CAP` | no | `sync-committees` | 150 Congress.gov requests per run |
 | `SYNC_FEDERAL_RUN_CAP` | no | `sync-federal` | 580 requests per run |
 | `SYNC_TIME_LIMIT_MS` | no | sync functions | 120000 |
-| `OPENSTATES_DAILY_BUDGET` | no | `sync-state` | 450 requests per UTC day, of which 75 are kept for address lookups (`geocode`) |
+| `OPENSTATES_DAILY_BUDGET` | no | `sync-state`, until the sync Worker has the job (§157) | 450 requests per UTC day, of which 75 are kept for address lookups (`geocode`) |
 | `OPENSTATES_MIN_INTERVAL_MS` | no | `sync-state` | 7000 (Open States allows ten a minute) |
 | `STATE_DATA_URL` | for the data Worker | `sync-state`, `sync-congress-data`, `sync-public-data` | e.g. `https://data.commonhall.org`; unset: Postgres only |
 | `STATE_DATA_TOKEN` | for the data Worker | `sync-state`, `sync-congress-data`, `sync-public-data` | the GitHub secret of the same name |
@@ -88,13 +89,15 @@ SQL editor. Read by `private.invoke_sync()` when pg_cron fires.
 
 ## Cloudflare Worker settings
 
-In `workers/data/wrangler.toml` and `workers/accounts/wrangler.toml`, public and in the repository:
+In `wrangler.toml` of `workers/data`, `workers/accounts` and `workers/sync`, public and in the repository:
 
 | Name | Worker | Value |
 | --- | --- | --- |
-| `SITE_ORIGIN` | both | The one site whose pages may use accounts, read a feed or ask for a discussion |
+| `SITE_ORIGIN` | data, accounts | The one site whose pages may use accounts, read a feed or ask for a discussion |
 | `RP_ID` | accounts | The domain passkeys belong to. Changing it makes every passkey useless |
-| `routes`, `database_id` | both | The Worker's address and its D1 database |
+| `routes` | data, accounts | The Worker's address; the sync Worker has none |
+| `database_id` | all | The Worker's D1 database; the sync Worker writes the data Worker's |
+| `crons` | all | When it runs: the sync Worker's jobs, and the others' hourly clean-up |
 
 ## Local development and scripts
 

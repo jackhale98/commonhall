@@ -1,0 +1,7 @@
+{
+  "name": "@commonhall/sync-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that reads the sources on a schedule and writes them to D1 (docs/decisions.md §157). Deployed by .github/workflows/deploy-workers.yml."
+}

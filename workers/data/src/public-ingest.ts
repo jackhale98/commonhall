@@ -6,6 +6,7 @@
  */
 import type { D1Database, D1PreparedStatement } from './d1.ts';
 import { IngestError } from './ingest.ts';
+import { FIRST_OWN_EVENT, movedTables } from './jobs.ts';
 import { COPIED, tableOf, type Table } from './tables.ts';
 
 type Row = Record<string, unknown>;
@@ -70,9 +71,12 @@ function replace(db: D1Database, name: string, t: Table, groups: string[], rows:
 export async function ingestPublic(db: D1Database, batch: PublicBatch): Promise<{ written: number }> {
   const statements: D1PreparedStatement[] = [];
   let count = 0;
+  const moved = await movedTables(db, Object.keys(batch.tables ?? {}));
   for (const [name, sent] of Object.entries(batch.tables ?? {})) {
     const t = tableOf(name);
     if (!t?.group) throw new IngestError(`${name}: not a copied table`);
+    // A job here writes this table now; what Supabase still holds of it is out of date.
+    if (moved.has(name)) continue;
     if (!Array.isArray(sent?.groups) || !Array.isArray(sent.rows))
       throw new IngestError(`${name}: needs groups and rows`);
     const groups = new Set(sent.groups);
@@ -92,8 +96,14 @@ export async function ingestPublic(db: D1Database, batch: PublicBatch): Promise<
   return { written: results.reduce((n, r) => n + r.results.length, 0) };
 }
 
-/** Rows stored per copied table, for the sender's daily comparison. */
-export async function publicCounts(db: D1Database): Promise<Record<string, number>> {
-  const results = await db.batch(COPIED.map((name) => db.prepare(`select count(*) as n from ${name}`)));
-  return Object.fromEntries(COPIED.map((name, i) => [name, (results[i]!.results[0] as { n: number }).n]));
+/** Rows stored per copied table, for the sender's daily comparison, and the tables a job here has taken over. */
+export async function publicCounts(db: D1Database): Promise<{ counts: Record<string, number>; moved: string[] }> {
+  const moved = await movedTables(db, COPIED);
+  const copied = COPIED.filter((name) => !moved.has(name));
+  const own = (name: string) => (name === 'feed_events' ? ` where id < ${FIRST_OWN_EVENT}` : '');
+  const results = await db.batch(copied.map((name) => db.prepare(`select count(*) as n from ${name}${own(name)}`)));
+  return {
+    counts: Object.fromEntries(copied.map((name, i) => [name, (results[i]!.results[0] as { n: number }).n])),
+    moved: [...moved],
+  };
 }

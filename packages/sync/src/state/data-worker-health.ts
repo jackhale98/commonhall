@@ -63,3 +63,35 @@ export async function dataWorkerProblem(
   }
   return null;
 }
+
+/** A job or dataset the data Worker reports: one that runs on Cloudflare (docs/decisions.md §157). */
+export interface WorkerStatusRow {
+  kind: 'job' | 'data';
+  name: string;
+  label: string;
+  problem: string | null;
+  /** Only with the token: what the job's last run said. */
+  error?: string | null;
+}
+
+/**
+ * How the jobs on Cloudflare are doing, healthy ones too: Supabase's rows for them are out of
+ * date. Empty when the Worker doesn't answer, which dataWorkerProblem() reports.
+ */
+export async function dataWorkerStatus(
+  baseUrl: string,
+  token?: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<WorkerStatusRow[]> {
+  try {
+    const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}${token ? '/v1/ingest/status' : '/v1/status'}`, {
+      ...(token && { method: 'POST', body: '{}' }),
+      headers: { accept: 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) return [];
+    return ((await response.json()) as { status?: WorkerStatusRow[] }).status ?? [];
+  } catch {
+    return [];
+  }
+}

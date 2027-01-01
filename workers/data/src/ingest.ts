@@ -1,6 +1,6 @@
 /**
- * Writes from the state sync (packages/sync/src/state/sync-state.ts), sent to the
- * Worker's token-protected /ingest endpoints. Each batch is written in one D1
+ * Writes from the state sync (packages/sync/src/state/sync-state.ts): by the sync Worker
+ * (workers/sync) directly, or from Supabase through the token-protected /ingest endpoints. Each batch is written in one D1
  * transaction and only what changed is written, like upsertIfChanged in Postgres, so a
  * rerun after a crash writes nothing twice (CLAUDE.md rule 4).
  */
@@ -194,7 +194,12 @@ function insertRows(db: D1Database, table: string, columns: string[], rows: unkn
  * Write a page of bills. Child rows (sponsors, actions, roll calls) are replaced only
  * when they differ from what is stored, as the Postgres sync did.
  */
-export async function ingestBills(db: D1Database, batch: BillBatchItem[]): Promise<IngestResult> {
+export async function ingestBills(
+  db: D1Database,
+  batch: BillBatchItem[],
+  /** More to write in the same transaction, given the bills not skipped and what each was before. */
+  also: (items: BillBatchItem[], previous: Record<string, Previous>) => D1PreparedStatement[] = () => [],
+): Promise<IngestResult> {
   let items = batch;
   if (items.length === 0) return { written: 0, previous: {} };
   if (items.length > MAX_BATCH) throw new IngestError(`at most ${MAX_BATCH} bills per batch`);
@@ -305,6 +310,8 @@ export async function ingestBills(db: D1Database, batch: BillBatchItem[]): Promi
       }
     }
   }
+
+  for (const s of also(items, previous)) add(s, 0);
 
   const results = await db.batch(statements);
   let written = rowCount;

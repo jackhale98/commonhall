@@ -1,12 +1,11 @@
 /**
- * Refreshes every DataFreshness note on the page from the database: one request for each of
- * public.data_status and public.data_coverage, kept for five minutes in this tab so
+ * Refreshes every DataFreshness note on the page (lib/data-status.ts), kept for five minutes in this tab so
  * browsing from page to page doesn't repeat them. The counts take seconds when nobody has
  * asked lately, so the dates are shown without waiting for them. The note keeps its build-time text
  * when the database can't be reached.
  */
+import { dataStatus } from './data-status';
 import { noteState, noteText, type CoverageRow } from './freshness';
-import { rpc } from './rest';
 import type { StatusRow } from './status';
 
 const CACHE_KEY = 'source-notes';
@@ -45,9 +44,10 @@ export async function refreshSourceNotes(): Promise<void> {
   if (!notes.length) return;
   const hit = cached();
   if (hit) return show(notes, hit);
-  const counts = rpc<CoverageRow[]>('data_coverage', {}).catch(() => null);
+  const live = dataStatus();
+  const counts = live.coverage.catch(() => null);
   try {
-    const status = (await rpc<StatusRow[]>('data_status', {})) ?? [];
+    const status = await live.status;
     if (!status.length) return;
     const snap = { at: Date.now(), status };
     show(notes, { ...snap, coverage: null });

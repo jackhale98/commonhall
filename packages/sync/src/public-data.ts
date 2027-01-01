@@ -30,8 +30,9 @@ export class PublicDataClient extends DataWorkerClient {
     return (await this.post<{ written: number }>('/v1/ingest/public', batch)).written;
   }
 
-  async counts(): Promise<Record<string, number>> {
-    return (await this.post<{ counts: Record<string, number> }>('/v1/ingest/public-counts', '{}')).counts;
+  /** Rows held per table, and the tables a job there writes itself by now (docs/decisions.md §157). */
+  async counts(): Promise<{ counts: Record<string, number>; moved?: string[] }> {
+    return this.post('/v1/ingest/public-counts', '{}');
   }
 
   /** What people follow, discuss or asked to discuss. */
@@ -63,10 +64,10 @@ async function batchBody(sql: Sql, items: Queued[]): Promise<string> {
 
 /** The tables whose row counts differ between Supabase and D1. */
 async function differences(sql: Sql, client: PublicDataClient): Promise<string[]> {
-  const theirs = await client.counts();
+  const { counts: theirs, moved = [] } = await client.counts();
   const ours = await sql<{ tab: string; n: number }[]>`select tab, n::int from private.public_data_counts()`;
   return ours
-    .filter(({ tab, n }) => (theirs[tab] ?? 0) !== n)
+    .filter(({ tab, n }) => !moved.includes(tab) && (theirs[tab] ?? 0) !== n)
     .map(({ tab, n }) => `${tab}: ${n} here, ${theirs[tab] ?? 0} in D1`);
 }
 

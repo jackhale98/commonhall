@@ -44,6 +44,8 @@ jobs:
           HEALTH_FILE: ${{ runner.temp }}/health.json
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           STATE_DATA_URL: ${{ vars.PUBLIC_STATE_DATA_URL || (github.repository == 'jackhale98/commonhall' && 'https://data.commonhall.org') || '' }}
+          # Only to read why a job on Cloudflare failed.
+          STATE_DATA_TOKEN: ${{ secrets.STATE_DATA_TOKEN }}
           ACCOUNTS_URL: ${{ vars.PUBLIC_ACCOUNTS_URL || (github.repository == 'jackhale98/commonhall' && 'https://accounts.commonhall.org') || '' }}
       - name: Open and close issues
         id: report

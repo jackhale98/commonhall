@@ -1,4 +1,5 @@
 import type { D1Database } from './d1.ts';
+import { FIRST_OWN_EVENT } from './jobs.ts';
 import { QueryError } from './public-read.ts';
 
 /** Discussions as maintainers write them. The checks are the ones Supabase's table made. */
@@ -135,6 +136,8 @@ export async function allDiscussions(db: D1Database): Promise<(Discussion & { cr
 
 /** Days a request for a discussion is kept, as in Supabase. */
 const KEEP_DAYS = 180;
+/** How long the feed goes back, as in Supabase. */
+const FEED_DAYS = 180;
 /** New requests an hour, everyone together: a brake beside the limit per client. */
 export const MAX_REQUESTS_AN_HOUR = 300;
 /** And a day, which bounds the table: 180 days of them are about 40 MB. */
@@ -262,23 +265,26 @@ export async function dropUnfollowed(db: D1Database, since: number): Promise<voi
     .run();
 }
 
+/** What someone follows, that has a discussion, or that someone asked to discuss. */
+export const KEPT = `select target_type as type, target_id as id from followed_targets
+  union select target_type, target_id from discussions where target_id is not null
+  union select target_type, target_id from discussion_requests`;
+
 /** Everything a sync must not delete: followed, discussed (drafts too) or asked about. */
 export async function keptTargets(db: D1Database): Promise<Item[]> {
-  const { results } = await db
-    .prepare(
-      `select target_type as type, target_id as id from followed_targets
-       union select target_type, target_id from discussions where target_id is not null
-       union select target_type, target_id from discussion_requests`,
-    )
-    .all<Item>();
+  const { results } = await db.prepare(KEPT).all<Item>();
   return results;
 }
 
-/** Hourly: drop old requests, and say it was done (see /health). */
+/** Hourly: drop old requests and feed events, and say it was done (see /health). */
 export async function cleanUp(db: D1Database): Promise<void> {
   const at = now();
   await db.batch([
     db.prepare('delete from discussion_requests where asked_at <= ?').bind(at - KEEP_DAYS * 86_400),
+    // Supabase deletes its own, and its copy follows; those made here are kept as long.
+    db
+      .prepare(`delete from feed_events where id >= ${FIRST_OWN_EVENT} and occurred_at < ?`)
+      .bind(new Date((at - FEED_DAYS * 86_400) * 1000).toISOString()),
     db
       .prepare(
         `insert into upkeep (job, finished_at) values ('clean-up', ?)

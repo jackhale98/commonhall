@@ -1,11 +1,11 @@
 /**
  * The Data status list: each sync job (when it last ran cleanly) and each dataset
  * (its newest record), with anything late or failing first. Starts from the build's
- * copy and refreshes from public.data_status on load, so it is current.
+ * copy and refreshes on load (lib/data-status.ts), so it is current.
  */
 import { useEffect, useState } from 'preact/hooks';
+import { dataStatus } from '../lib/data-status';
 import { formatDate, formatDateTime } from '../lib/format';
-import { rpc } from '../lib/rest';
 import type { CoverageRow } from '../lib/freshness';
 import { coverageLabel, sortStatus, statusLabel, stillLoading, type StatusRow } from '../lib/status';
 
@@ -47,15 +47,14 @@ export default function DataStatus({
   const [coverage, setCoverage] = useState(initialCoverage);
   const [live, setLive] = useState(false);
   useEffect(() => {
-    rpc<StatusRow[]>('data_status', {})
+    const now = dataStatus();
+    now.status
       .then((r) => {
-        if (Array.isArray(r) && r.length) setRows(r);
+        if (r.length) setRows(r);
         setLive(true);
       })
       .catch(() => undefined);
-    rpc<CoverageRow[]>('data_coverage', {})
-      .then((r) => Array.isArray(r) && setCoverage(r))
-      .catch(() => undefined);
+    now.coverage.then(setCoverage).catch(() => undefined);
   }, []);
   const loading = stillLoading(coverage);
   const problems = rows.filter((r) => r.problem).length;

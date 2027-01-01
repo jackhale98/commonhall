@@ -20,6 +20,7 @@ import { CONGRESS_PARAMS, congressCoverage, readCongress } from './congress-read
 import { cleanUp, cleanUpRuns, discussionState, item, keptTargets, request as askFor } from './discussions.ts';
 import { feed } from './feed.ts';
 import { IngestError, ingestBills, type BillBatchItem } from './ingest.ts';
+import { handOver, jobStatus } from './jobs.ts';
 import { ingestPublic, publicCounts, type PublicBatch } from './public-ingest.ts';
 import { MATTER_PARAMS, QueryError, localMatters, readTable, tableParams } from './public-read.ts';
 import {
@@ -71,6 +72,8 @@ const MAX_AGE = 300;
 const BUILD_MAX_AGE = 3600;
 /** Discussions: a maintainer who opens or closes one expects to see it. */
 const LIVE_MAX_AGE = 30;
+/** How the jobs are doing: the pages say "4 minutes ago". */
+const STATUS_MAX_AGE = 60;
 /** 500 follows fit in about 35 kB. */
 const MAX_BODY = 64 * 1024;
 
@@ -191,6 +194,8 @@ export async function read(env: Env, url: URL): Promise<Response | null> {
     }
     case '/v1/state-bills/notable':
       return json({ rows: await notableBills(db) }, 200, BUILD_MAX_AGE);
+    case '/v1/status':
+      return json(await jobStatus(db), 200, STATUS_MAX_AGE);
     case '/v1/coverage':
       return json(await coverage(db), 200, BUILD_MAX_AGE);
     case '/health': {
@@ -241,7 +246,12 @@ async function ingest(env: Env, url: URL, request: Request): Promise<Response> {
       case '/v1/ingest/public':
         return json(await ingestPublic(env.DB, body as PublicBatch));
       case '/v1/ingest/public-counts':
-        return json({ counts: await publicCounts(env.DB) });
+        return json(await publicCounts(env.DB));
+      case '/v1/ingest/hand-over':
+        return json(await handOver(env.DB, body));
+      case '/v1/ingest/status':
+        // For the health check: with each job's error.
+        return json(await jobStatus(env.DB, true));
       case '/v1/ingest/kept':
         // What the syncs must not delete (CLAUDE.md rule 5).
         return json({ targets: await keptTargets(env.DB) });

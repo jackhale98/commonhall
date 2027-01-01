@@ -3,7 +3,8 @@
  * current session. Spends at most OPENSTATES_DAILY_BUDGET requests per UTC day
  * (default 450) less the share kept for address lookups (GEO_DAILY_SHARE), and spaces
  * them OPENSTATES_MIN_INTERVAL_MS apart (default 7000 ms). With STATE_DATA_URL and
- * STATE_DATA_TOKEN set, each page is also written to the data Worker (D1).
+ * STATE_DATA_TOKEN set, each page is also written to the data Worker (D1), until the sync
+ * Worker (workers/sync) takes the job over; from then on a run does nothing (decisions §157).
  */
 import { OPENSTATES_SPACING_MS, OpenStatesClient } from '@civic/congress-client';
 import {

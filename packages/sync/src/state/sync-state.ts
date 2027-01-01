@@ -30,17 +30,24 @@ import {
   stateJurisdiction,
   type OSBill,
   type OSPerson,
+  type OSSession,
   type OpenStatesClient,
 } from '@civic/congress-client';
-import { upsertIfChanged, type AnySql, type Sql } from '../db.ts';
 import { toDate } from '../text.ts';
-import { hash, writeFeedEvents, type FeedEventRow } from '../federal/events.ts';
+import { hash, type FeedEventRow } from '../federal/events.ts';
 import type { JobRun } from '../job.ts';
-import { keptTargets } from '../kept.ts';
-import type { IngestItem, StateDataClient } from './state-data.ts';
+import type { IngestItem } from './state-data.ts';
 
 export const STATE_JOB = 'state';
 export const OPENSTATES_API = 'openstates';
+/** Requests a UTC day, a margin below the free tier's 500. */
+export const OPENSTATES_DAILY = 450;
+/**
+ * Address lookups' part of it (state/reps.ts); the bill sync has the rest. Lookups past it
+ * match districts against our own legislators instead, so a busy day neither breaks lookups
+ * nor stops the sync.
+ */
+export const GEO_DAILY_SHARE = 75;
 
 /** 50 states and DC: the legislatures Open States covers. */
 export const STATES = [
@@ -134,30 +141,31 @@ const REREAD_EVERY_MS = 30 * 86_400_000;
 /** Bills short before a session is read again (and at least 1%): a few come and go upstream. */
 const REREAD_SHORT = 20;
 
-/** How many bills we lack of those Open States last counted in a state's session, and its count. */
-async function billsShort(sql: JobRun<StateCursor>['sql'], state: string, session: string) {
-  const [row] = await sql<{ total: number; held: number }[]>`
-    select c.reported_total::int as total,
-           (select count(*)::int from public.state_bills b where b.state = c.state and b.session = c.session) as held
-      from public.state_bill_counts c where c.state = ${state} and c.session = ${session}`;
-  return { short: row ? Math.max(0, row.total - row.held) : 0, total: row?.total ?? 0 };
-}
-
-/** Record how many bills Open States lists for a state's session, for the coverage line. */
-async function recordTotal(sql: JobRun<StateCursor>['sql'], state: string, session: string, total: number | undefined) {
-  if (total === undefined) return;
-  await sql`
-    insert into public.state_bill_counts (state, session, reported_total, checked_at)
-    values (${state}, ${session}, ${total}, now())
-    on conflict (state) do update set session = excluded.session, reported_total = excluded.reported_total,
-      checked_at = excluded.checked_at`;
-}
-
 export interface StateCursor extends Record<string, unknown> {
   sessions?: Record<string, string>;
   sessionsCheckedAt?: string;
   bills?: Record<string, StateBillsCursor>;
 }
+
+/** Where the bills are kept: Cloudflare D1 (workers/sync) or, until that takes over, Postgres. */
+export interface StateStore {
+  saveSessions(state: string, sessions: OSSession[]): Promise<void>;
+  /** A state moved on to this session; returns rows removed (D1 keeps every session, decisions §146). */
+  startSession(state: string, session: string): Promise<number>;
+  /** How many things of each state's people follow, discuss or asked to discuss. */
+  demand(): Promise<Map<string, number>>;
+  /** How many bills we lack of those Open States last counted in a state's session, and its count. */
+  short(state: string, session: string): Promise<{ short: number; total: number }>;
+  /** Record how many bills Open States lists for a state's session, for the coverage line. */
+  recordTotal(state: string, session: string, total: number): Promise<void>;
+  /** Whether any of a state's bills in a session has its history stored. */
+  hasActions(state: string, session: string): Promise<boolean>;
+  /** Write a page of bills and, when `filled`, feed events for new ones; returns rows written. */
+  writeBills(bills: OSBill[], filled: boolean): Promise<number>;
+}
+
+/** The part of a job run the sync uses, whichever runner it is under. */
+export type StateRun = Pick<JobRun<StateCursor>, 'cursor' | 'rowsWritten' | 'log' | 'outOfTime' | 'checkpoint'>;
 
 export interface SyncStateOptions {
   client: OpenStatesClient;
@@ -166,12 +174,6 @@ export interface SyncStateOptions {
   pagesPerState?: number;
   /** Only these states (e.g. for a manual run). */
   states?: string[];
-  /**
-   * The data Worker (Cloudflare D1, docs/decisions.md §133): while state data moves
-   * there, each page is also written to it after Postgres. A failed write fails the run
-   * before the cursor moves, so the next run writes the page again.
-   */
-  stateData?: StateDataClient;
 }
 
 export function stateBillRow(bill: OSBill): Record<string, unknown> | null {
@@ -278,50 +280,6 @@ export function stateVoteRows(
     });
 }
 
-/** Replace a bill's child rows when they have changed; returns rows written. */
-async function replaceChildren(
-  tx: AnySql,
-  table: string,
-  billId: string,
-  rows: Record<string, unknown>[],
-  key: (r: Record<string, unknown>) => string,
-  columns: string,
-): Promise<number> {
-  const existing = await tx.unsafe(`select ${columns} from ${table} where bill_id = $1 order by seq`, [billId]);
-  if ((existing as Record<string, unknown>[]).map(key).join('\n') === rows.map(key).join('\n')) return 0;
-  await tx.unsafe(`delete from ${table} where bill_id = $1`, [billId]);
-  if (rows.length) await tx`insert into ${tx(table)} ${tx(rows as never)}`;
-  return rows.length;
-}
-
-/** Replace a bill's sponsors when the list has changed; returns rows written. */
-async function writeSponsors(tx: AnySql, billId: string, rows: Record<string, unknown>[]): Promise<number> {
-  const key = (r: Record<string, unknown>) => `${r.person_id ?? ''}|${r.name}|${r.is_primary}`;
-  const existing = await tx<Record<string, unknown>[]>`
-    select person_id, name, is_primary from public.state_bill_sponsors where bill_id = ${billId} order by seq`;
-  if (existing.map(key).join('\n') === rows.map(key).join('\n')) return 0;
-  await tx`delete from public.state_bill_sponsors where bill_id = ${billId}`;
-  if (rows.length) await tx`insert into public.state_bill_sponsors ${tx(rows as never)}`;
-  return rows.length;
-}
-
-/** Replace a bill's roll calls when the set or any count has changed. */
-async function writeVotes(tx: AnySql, billId: string, votes: ReturnType<typeof stateVoteRows>): Promise<number> {
-  const key = (v: Record<string, unknown>) => `${v.id}|${v.yes}|${v.no}|${v.other}`;
-  const existing = await tx<Record<string, unknown>[]>`
-    select id, yes, no, other from public.state_votes where bill_id = ${billId} order by id`;
-  const next = votes.map((v) => v.vote).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  if (existing.map(key).join('\n') === next.map(key).join('\n')) return 0;
-  await tx`delete from public.state_votes where bill_id = ${billId}`;
-  let written = 0;
-  for (const v of votes) {
-    await tx`insert into public.state_votes ${tx(v.vote as never)}`;
-    if (v.positions.length) await tx`insert into public.state_vote_positions ${tx(v.positions as never)}`;
-    written += 1 + v.positions.length;
-  }
-  return written;
-}
-
 export function stateLegislatorRow(person: OSPerson): Record<string, unknown> | null {
   const state = jurisdictionToState(person.jurisdiction?.id ?? '');
   if (!state) return null;
@@ -353,7 +311,7 @@ function eventTime(date: unknown, now = new Date()): string {
   return noon && Date.parse(noon) < now.getTime() + 86_400_000 ? noon : now.toISOString();
 }
 
-function stateBillEvents(
+export function stateBillEvents(
   row: Record<string, unknown>,
   previous: { latest_action_date: string | null; latest_action_text: string | null } | undefined,
   filled: boolean,
@@ -395,7 +353,10 @@ function stateBillEvents(
 }
 
 /** The same page as the data Worker takes it: each bill, with its detail for first-class states. */
-export async function stateDataItems(sql: Sql, bills: OSBill[]): Promise<IngestItem[]> {
+export async function stateDataItems(
+  bills: OSBill[],
+  partiesOf: (people: string[]) => Promise<Map<string, string | null>>,
+): Promise<IngestItem[]> {
   const items: IngestItem[] = [];
   const firstClass: OSBill[] = [];
   for (const bill of bills) {
@@ -419,14 +380,7 @@ export async function stateDataItems(sql: Sql, bills: OSBill[]): Promise<IngestI
   const people = [
     ...new Set([...votes.values()].flat().flatMap((v) => v.positions.map((p) => p.person_id as string | null))),
   ].filter((id): id is string => Boolean(id));
-  const party = new Map(
-    people.length
-      ? (
-          await sql<{ id: string; party: string | null }[]>`
-          select id, party from public.state_legislators where id = any(${people}::text[])`
-        ).map((r) => [r.id, r.party])
-      : [],
-  );
+  const party = people.length ? await partiesOf(people) : new Map<string, string | null>();
   for (const item of items) {
     const list = votes.get(item.bill.id as string);
     if (!list) continue;
@@ -438,60 +392,6 @@ export async function stateDataItems(sql: Sql, bills: OSBill[]): Promise<IngestI
   return items;
 }
 
-/** Most bills sent to the data Worker in one request (its limit is 50). */
-const STATE_DATA_BATCH = 25;
-
-async function writeStateData(sql: Sql, stateData: StateDataClient | undefined, bills: OSBill[]): Promise<void> {
-  if (!stateData) return;
-  const items = await stateDataItems(sql, bills);
-  for (let i = 0; i < items.length; i += STATE_DATA_BATCH) {
-    await stateData.ingestBills(items.slice(i, i + STATE_DATA_BATCH));
-  }
-}
-
-async function writeStateBills(
-  sql: Sql,
-  bills: OSBill[],
-  filled: boolean,
-  stateData?: StateDataClient,
-): Promise<number> {
-  const rows = bills.map(stateBillRow).filter((r): r is Record<string, unknown> => r !== null);
-  if (rows.length === 0) return 0;
-  const previous = new Map(
-    (
-      await sql<{ id: string; latest_action_date: string | null; latest_action_text: string | null }[]>`
-        select id, to_char(latest_action_date, 'YYYY-MM-DD') as latest_action_date, latest_action_text
-          from public.state_bills where id = any(${rows.map((r) => r.id as string)}::text[])`
-    ).map((r) => [r.id, r]),
-  );
-  const byId = new Map(bills.map((b) => [b.id, b]));
-  let written = 0;
-  await sql.begin(async (tx) => {
-    for (const row of rows) {
-      if (await upsertIfChanged(tx, 'public.state_bills', ['id'], row)) written += 1;
-      const bill = byId.get(row.id as string);
-      // Co-sponsors, histories and votes for first-class states only, to keep the database small.
-      if (bill && FIRST_CLASS_STATES.includes(row.state as string)) {
-        if (bill.sponsorships) written += await writeSponsors(tx, bill.id, stateBillSponsorRows(bill));
-        if (bill.actions) {
-          written += await replaceChildren(
-            tx,
-            'public.state_bill_actions',
-            bill.id,
-            stateBillActionRows(bill),
-            (r) => `${String(r.action_date ?? '')}|${r.description}`,
-            "to_char(action_date, 'YYYY-MM-DD') as action_date, description",
-          );
-        }
-        if (bill.votes) written += await writeVotes(tx, bill.id, stateVoteRows(bill, row.state as string));
-      }
-      written += await writeFeedEvents(tx, stateBillEvents(row, previous.get(row.id as string), filled));
-    }
-  });
-  await writeStateData(sql, stateData, bills);
-  return written;
-}
-
 /**
  * First-class states: synced first every run, with full histories, floor roll calls and
  * summaries, and prerendered pages for bills that moved (see docs/decisions.md).
@@ -501,16 +401,7 @@ export const FIRST_CLASS_STATES = ['MA', 'CT'];
 const FIRST_CLASS_DETAIL = ['actions', 'votes', 'abstracts'];
 
 /** First-class states, then states people follow or saved in their profile, then least recently synced. */
-async function stateOrder(sql: Sql, cursor: StateCursor, only?: string[]): Promise<string[]> {
-  const wanted = await sql<{ state: string; n: number }[]>`
-    select state, count(*)::int as n from (
-      select b.state from private.kept_items f join public.state_bills b on f.target_type = 'state_bill' and b.id = f.target_id
-      union all
-      select l.state from private.kept_items f join public.state_legislators l on f.target_type = 'state_legislator' and l.id = f.target_id
-      union all
-      select state from public.profiles where state is not null
-    ) s group by state`;
-  const demand = new Map(wanted.map((w) => [w.state, w.n]));
+function stateOrder(demand: Map<string, number>, cursor: StateCursor, only?: string[]): string[] {
   const pool = only ?? STATES;
   return [...pool].sort((a, b) => {
     const first = Number(FIRST_CLASS_STATES.includes(b)) - Number(FIRST_CLASS_STATES.includes(a));
@@ -538,7 +429,12 @@ export function billRound(first: string[], others: string[]): string[] {
   return Array.from({ length: n }, (_, i) => [first[i % first.length]!, others[i % others.length]!]).flat();
 }
 
-async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: StateCursor, now: Date): Promise<number> {
+async function refreshSessions(
+  store: StateStore,
+  client: OpenStatesClient,
+  cursor: StateCursor,
+  now: Date,
+): Promise<number> {
   const jurisdictions = await client.jurisdictions();
   let written = 0;
   const sessions = { ...(cursor.sessions ?? {}) };
@@ -547,15 +443,7 @@ async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: State
     const state = jurisdictionToState(j.id);
     if (!state || !STATES.includes(state)) continue;
     const all = j.legislative_sessions ?? [];
-    for (const x of all) {
-      await sql`
-        insert into public.state_sessions (state, identifier, name, classification, start_date, end_date)
-        values (${state}, ${x.identifier}, ${x.name ?? null}, ${x.classification ?? null},
-                ${toDate(x.start_date)}, ${toDate(x.end_date)})
-        on conflict (state, identifier) do update set
-          name = excluded.name, classification = excluded.classification,
-          start_date = excluded.start_date, end_date = excluded.end_date`;
-    }
+    await store.saveSessions(state, all);
     let session = currentSession(all, now);
     if (!session) continue;
     // Never step back to an earlier session than the one held: its bills are gone, and
@@ -564,15 +452,8 @@ async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: State
     const held = all.find((x) => x.identifier === sessions[state]);
     if (held?.start_date && held.start_date > (session.start_date ?? '')) session = held;
     if (sessions[state] && sessions[state] !== session.identifier) {
-      // A new session: start over for this state and drop the old session's bills, except
-      // those people follow, discuss or asked to discuss (CLAUDE.md rule 5): they keep
-      // their pages and the follows and discussions keep their target.
-      // Only Postgres drops them; the data Worker (D1) keeps every session (decisions §146).
-      const kept = await keptTargets(sql, 'state_bill');
-      const removed = await sql`
-        delete from public.state_bills
-         where state = ${state} and session <> ${session.identifier} and id <> all(${[...kept]}::text[]) returning 1`;
-      written += removed.length;
+      // A new session: start over for this state.
+      written += await store.startSession(state, session.identifier);
       bills[state] = { session: session.identifier };
     }
     sessions[state] = session.identifier;
@@ -584,15 +465,8 @@ async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: State
   return written;
 }
 
-/** Whether any of a state's bills in a session has its history stored. */
-async function hasActions(sql: JobRun<StateCursor>['sql'], state: string, session: string): Promise<boolean> {
-  const [row] = await sql<{ any: boolean }[]>`
-    select exists (
-      select 1 from public.state_bills b
-       where b.state = ${state} and b.session = ${session}
-         and exists (select 1 from public.state_bill_actions a where a.bill_id = b.id)
-    ) as any`;
-  return Boolean(row?.any);
+async function recordTotal(store: StateStore, state: string, session: string, total: number | undefined) {
+  if (total !== undefined) await store.recordTotal(state, session, total);
 }
 
 /**
@@ -601,12 +475,12 @@ async function hasActions(sql: JobRun<StateCursor>['sql'], state: string, sessio
  * has nothing more to read this run.
  */
 async function billPage(
-  run: JobRun<StateCursor>,
+  run: StateRun,
+  store: StateStore,
   client: OpenStatesClient,
   cursor: StateCursor,
   state: string,
   now: Date,
-  stateData?: StateDataClient,
 ): Promise<boolean> {
   const session = cursor.sessions![state]!;
   const bc: StateBillsCursor = { ...(cursor.bills?.[state] ?? { session }) };
@@ -614,7 +488,7 @@ async function billPage(
     // A state made first-class after its bills were loaded without their detail: read
     // the session once more, newest first, with histories and roll calls. (Checked once:
     // Massachusetts already has its histories.)
-    if (bc.filled && !(await hasActions(run.sql, state, session))) {
+    if (bc.filled && !(await store.hasActions(state, session))) {
       run.log('sync-state: reading the session again with its detail', { state });
       bc.filled = false;
       for (const key of ['since', 'page', 'backPage', 'stopAt', 'newest'] as const) delete bc[key];
@@ -640,17 +514,17 @@ async function billPage(
     });
     if (page === 1) {
       bc.newest = result.results[0]?.updated_at ?? bc.newest;
-      await recordTotal(run.sql, state, session, result.pagination?.total_items);
+      await recordTotal(store, state, session, result.pagination?.total_items);
       bc.totalAt = now.toISOString();
     }
-    run.rowsWritten += await writeStateBills(run.sql, result.results, false, stateData);
+    run.rowsWritten += await store.writeBills(result.results, false);
     const oldest = result.results.at(-1)?.updated_at;
     done =
       result.results.length === 0 ||
       page >= (result.pagination?.max_page ?? 1) ||
       Boolean(bc.stopAt && oldest && oldest < bc.stopAt) ||
       // Read again for missing bills: stop once they are all here.
-      Boolean(bc.rereadAt && (await billsShort(run.sql, state, session)).short === 0);
+      Boolean(bc.rereadAt && (await store.short(state, session)).short === 0);
     if (done) {
       // Loaded: from now on, catch up from the newest bill seen when the load began.
       bc.filled = true;
@@ -669,8 +543,8 @@ async function billPage(
         sort: 'updated_desc',
         page: 1,
       });
-      run.rowsWritten += await writeStateBills(run.sql, newest.results, true, stateData);
-      await recordTotal(run.sql, state, session, newest.pagination?.total_items);
+      run.rowsWritten += await store.writeBills(newest.results, true);
+      await recordTotal(store, state, session, newest.pagination?.total_items);
       bc.totalAt = now.toISOString();
     }
     const page = bc.page ?? 1;
@@ -682,7 +556,7 @@ async function billPage(
       page,
       include: FIRST_CLASS_STATES.includes(state) ? FIRST_CLASS_DETAIL : undefined,
     });
-    run.rowsWritten += await writeStateBills(run.sql, result.results, true, stateData);
+    run.rowsWritten += await store.writeBills(result.results, true);
     const last = result.results.at(-1)?.updated_at;
     done = result.results.length === 0 || page >= (result.pagination?.max_page ?? 1);
     if (done) {
@@ -697,7 +571,7 @@ async function billPage(
     }
     const reread = bc.rereadAt ? Date.parse(bc.rereadAt) : 0;
     if (done && now.getTime() - reread > REREAD_EVERY_MS) {
-      const { short, total } = await billsShort(run.sql, state, session);
+      const { short, total } = await store.short(state, session);
       if (short > Math.max(REREAD_SHORT, total / 100)) {
         run.log('sync-state: reading the session again for missing bills', { state, short });
         bc.rereadAt = now.toISOString();
@@ -714,8 +588,12 @@ async function billPage(
   return done;
 }
 
-export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOptions): Promise<StateCursor> {
-  const cursor = await readStates(run, options);
+export async function syncStateBills(
+  run: StateRun,
+  store: StateStore,
+  options: SyncStateOptions,
+): Promise<StateCursor> {
+  const cursor = await readStates(run, store, options);
   // After the other states' bills, so one missing state doesn't stop them.
   // (With the day's requests spent before the first list, there is nothing to check yet.)
   const { sessions } = cursor;
@@ -724,8 +602,8 @@ export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOpt
   return cursor;
 }
 
-async function readStates(run: JobRun<StateCursor>, options: SyncStateOptions): Promise<StateCursor> {
-  const { client, stateData } = options;
+async function readStates(run: StateRun, store: StateStore, options: SyncStateOptions): Promise<StateCursor> {
+  const { client } = options;
   const now = options.now ?? (() => new Date());
   const cursor: StateCursor = structuredClone(run.cursor ?? {});
   const pagesPerState = options.pagesPerState ?? 60;
@@ -735,10 +613,10 @@ async function readStates(run: JobRun<StateCursor>, options: SyncStateOptions): 
     const complete = (options.states ?? STATES).every((state) => cursor.sessions?.[state]);
     const every = complete ? SESSIONS_EVERY_MS : SESSIONS_RETRY_MS;
     if (now().getTime() - checked > every || !cursor.sessions) {
-      run.rowsWritten += await refreshSessions(run.sql, client, cursor, now());
+      run.rowsWritten += await refreshSessions(store, client, cursor, now());
       await run.checkpoint(cursor);
     }
-    const order = (await stateOrder(run.sql, cursor, options.states)).filter((state) => cursor.sessions?.[state]);
+    const order = stateOrder(await store.demand(), cursor, options.states).filter((state) => cursor.sessions?.[state]);
 
     // Bills in rounds: a first-class state (taking turns among them) alternates with
     // each other state in turn, so first-class states share about half the requests.
@@ -766,7 +644,7 @@ async function readStates(run: JobRun<StateCursor>, options: SyncStateOptions): 
       for (const state of round) {
         if (!busy(state)) continue;
         if (run.outOfTime() || client.budget.exhausted) return cursor;
-        const done = await billPage(run, client, cursor, state, now(), stateData);
+        const done = await billPage(run, store, client, cursor, state, now());
         pages.set(state, (pages.get(state) ?? 0) + 1);
         if (done) caughtUp.add(state);
       }

@@ -14,16 +14,10 @@ import {
   type OpenStatesClient,
 } from '@civic/congress-client';
 import { upsertIfChanged, type Sql } from '../db.ts';
-import { OPENSTATES_API, stateLegislatorRow } from './sync-state.ts';
+import { GEO_DAILY_SHARE, OPENSTATES_API, stateLegislatorRow } from './sync-state.ts';
 
 export const GEO_API = 'openstates-geo';
 export const GEO_HOURLY_CAP = 30;
-/**
- * Address lookups' part of the daily Open States budget (450 requests, UTC day); the
- * bill sync has the rest (openStatesSyncBudget). Lookups past it match districts against
- * our own legislators instead, so a busy day neither breaks lookups nor stops the sync.
- */
-export const GEO_DAILY_SHARE = 75;
 
 export interface FederalRep {
   bioguide_id: string;
@@ -75,16 +69,17 @@ export interface RepsResult {
   stateSource: 'openstates' | 'database' | 'none';
 }
 
-/**
- * The bill sync's Open States budget for today: the daily total less the lookups' share,
- * minus what the sync has used (lookups are charged under GEO_API as well, so they are
- * taken back out).
- */
-export async function openStatesSyncBudget(sql: Sql, dailyTotal: number, runCap: number): Promise<RequestBudget> {
+/** Requests the bill sync has made today: all of them less the lookups, which are counted under GEO_API as well. */
+export async function openStatesSyncUsed(sql: Sql): Promise<number> {
   const [row] = await sql<{ used: number }[]>`
     select public.api_usage_since(${OPENSTATES_API}, date_trunc('day', now()))
          - public.api_usage_since(${GEO_API}, date_trunc('day', now())) as used`;
-  const left = dailyTotal - GEO_DAILY_SHARE - Number(row?.used ?? 0);
+  return Number(row?.used ?? 0);
+}
+
+/** The bill sync's Open States budget for today: the daily total less the lookups' share and what it has used. */
+export async function openStatesSyncBudget(sql: Sql, dailyTotal: number, runCap: number): Promise<RequestBudget> {
+  const left = dailyTotal - GEO_DAILY_SHARE - (await openStatesSyncUsed(sql));
   return new RequestBudget(Math.max(0, Math.min(runCap, left)), OPENSTATES_API);
 }
 

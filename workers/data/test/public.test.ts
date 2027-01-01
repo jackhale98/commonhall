@@ -242,3 +242,45 @@ describe('council matters', () => {
     expect((await ask('q=report')).ids).toEqual([]);
   });
 });
+
+describe('jobs that run on Cloudflare', () => {
+  it('leave their tables to themselves once handed over, and say how they are doing', async () => {
+    const session = { state: 'MA', identifier: '194th' };
+    const sent = {
+      state_sessions: { groups: ['MA'], rows: [row('state_sessions', { ...session, name: 'From Supabase' })] },
+    };
+    const secret = (path: string, token = TOKEN, about: unknown = { job: 'state', cursor: {}, used: {} }) =>
+      worker.fetch(
+        new Request(`https://data.test${path}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          body: JSON.stringify(about),
+        }),
+        env,
+        ctx,
+      );
+    const counts = async () =>
+      (await (await secret('/v1/ingest/public-counts')).json()) as { counts: Record<string, number>; moved: string[] };
+    await post(sent);
+    expect(await counts()).toMatchObject({ counts: { state_sessions: 1 }, moved: [] });
+
+    expect((await secret('/v1/ingest/hand-over', 'nope')).status).toBe(401);
+    expect((await secret('/v1/ingest/hand-over', TOKEN, { job: 'state' })).status).toBe(400);
+    env.DB.raw.exec("insert into sync_jobs (job, ready_at) values ('state', unixepoch())");
+    expect(await (await secret('/v1/ingest/hand-over')).json()).toEqual({ moved: true });
+
+    env.DB.raw.exec("update state_sessions set name = 'From Open States'");
+    await post(sent);
+    expect((await body('/v1/t/state_sessions')).rows).toEqual([expect.objectContaining({ name: 'From Open States' })]);
+    const after = await counts();
+    expect(after.moved.sort()).toEqual(['state_bill_counts', 'state_sessions']);
+    expect(after.counts).not.toHaveProperty('state_sessions');
+
+    env.DB.raw.exec("update sync_jobs set failed_at = unixepoch(), error = 'the reason'");
+    const shown = await body<{ status: { problem: string }[] }>('/v1/status');
+    expect(shown.status).toEqual([expect.objectContaining({ name: 'state', problem: 'last run failed' })]);
+    expect(JSON.stringify(shown)).not.toContain('the reason');
+    expect((await secret('/v1/ingest/status', 'nope')).status).toBe(401);
+    expect(JSON.stringify(await (await secret('/v1/ingest/status')).json())).toContain('the reason');
+  });
+});

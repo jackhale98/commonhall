@@ -14,6 +14,7 @@ export * from './federal/on-demand.ts';
 export * from './federal/events.ts';
 export * from './federal/votes.ts';
 export * from './state/sync-state.ts';
+export * from './state/postgres-state-store.ts';
 export * from './data-worker-client.ts';
 export * from './public-data.ts';
 export * from './state/state-data.ts';

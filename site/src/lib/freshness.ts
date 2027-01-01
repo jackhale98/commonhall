@@ -24,6 +24,8 @@ export interface CoverageRow {
   held: number;
   expected: number;
   counted_at: string;
+  /** The newest change among them (YYYY-MM-DD), from sources that say. */
+  newest?: string | null;
 }
 
 /** Below this share of the upstream total, a source is still loading (above it, the gap is today's new records). */
@@ -64,7 +66,13 @@ export function noteState(
       ? { held: c.held, expected: c.expected }
       : null;
   const data = dataset ? status.find((r) => r.kind === 'data' && r.name === dataset) : undefined;
-  return { lastOk, problem, loading, newest: data?.newest ?? null, quiet: Boolean(data?.newest && data.problem) };
+  return {
+    lastOk,
+    problem,
+    loading,
+    newest: data?.newest ?? c?.newest ?? null,
+    quiet: Boolean(data?.newest && data.problem),
+  };
 }
 
 /** "just now", "12 minutes ago", "3 hours ago", "yesterday", then the date. */
@@ -158,7 +166,7 @@ export const SOURCES = {
     record: 'document',
   },
   court: { jobs: ['scotus'], source: 'CourtListener', dataset: 'scotus', record: 'decision' },
-  stateBills: { jobs: ['state'], source: 'Open States', what: 'bills' },
+  stateBills: { jobs: ['state'], source: 'Open States', what: 'bills', record: 'change' },
   legislators: { jobs: ['load-state-people'], source: 'Open States' },
   stateCourts: { jobs: ['state-courts'], source: 'CourtListener' },
 } satisfies Record<string, SectionSource>;

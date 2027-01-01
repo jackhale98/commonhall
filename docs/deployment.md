@@ -36,9 +36,10 @@ Everything but one piece runs on free tiers:
 
 - the GitHub repository (the site is served by GitHub Pages);
 - a free [Supabase](https://supabase.com) project (database, scheduled jobs);
-- a [Cloudflare](https://cloudflare.com) account for two Workers: the data Worker, which
+- a [Cloudflare](https://cloudflare.com) account for three Workers: the data Worker, which
   keeps all the public data and the discussions in D1 (decisions
-  [§133, §148 and §149](decisions.md)), and the accounts Worker (step 7). CommonHall uses the
+  [§133, §148 and §149](decisions.md)), the sync Worker, which reads state bills into it
+  ([§157](decisions.md)), and the accounts Worker (step 7). CommonHall uses the
   $5-a-month Workers Paid plan. The free plan's daily D1 limits (100,000 rows written,
   5 million read) are enough for a small fork but not for the first national load;
   the site reads public data only from the Worker, so without one it shows none;
@@ -134,7 +135,8 @@ New repository secret). Repository secrets, not environment secrets:
 | `CONGRESS_API_KEY` | your Congress.gov key | the email from [api.congress.gov/sign-up](https://api.congress.gov/sign-up/) | Backfill |
 | `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** on your account, and **Workers Routes: Edit** and **DNS: Edit** for the site's zone only (for `data.<domain>` and `accounts.<domain>`) | Cloudflare dashboard → My Profile → API Tokens → Create Token | Deploy Workers |
 | `CLOUDFLARE_ACCOUNT_ID` | your Cloudflare account id | Cloudflare dashboard → Workers & Pages → Account details | Deploy Workers |
-| `STATE_DATA_TOKEN` | any long random string (`openssl rand -hex 32`); the same value goes in the Supabase function secret of that name (step 5) | you make it | Deploy Workers (sets it on the Worker), Copy state data to D1 |
+| `STATE_DATA_TOKEN` | any long random string (`openssl rand -hex 32`); the same value goes in the Supabase function secret of that name (step 5) | you make it | Deploy Workers (sets it on the Worker), Copy state data to D1, Sync health |
+| `OPENSTATES_API_KEY` | your Open States key, the same as the Supabase function secret (step 5) | [your Open States profile](https://open.pluralpolicy.com/accounts/profile/) | Deploy Workers (sets it on the sync Worker) |
 | `POLIS_KEY` | another long random string (`openssl rand -hex 32`). Keep a copy: with a new one, everybody becomes a new participant in Pol.is | you make it | Deploy Workers (sets it on the accounts Worker) |
 
 **e. Variables** (same page → **Variables** tab → New repository variable). These
@@ -169,8 +171,8 @@ Nothing that starts with `PUBLIC_` may ever hold a secret.
 | Load council districts | manually (once, and after redistricting) | `SUPABASE_DB_URL` |
 | Load Supreme Court Database | monthly (3rd, 07:41 UTC) and manually | `SUPABASE_DB_URL` |
 | Load Middletown agendas | 11:37 UTC daily and manually | `SUPABASE_DB_URL` (installs `pdftotext`) |
-| Sync health | every 6 hours (01:13, 07:13, 13:13, 19:13 UTC) and manually | `SUPABASE_DB_URL`; optional `HEARTBEAT_URL` |
-| Deploy Workers | push to `main` touching `workers/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `STATE_DATA_TOKEN` and `POLIS_KEY` (fails without them; a fork without the first two skips) |
+| Sync health | every 6 hours (01:13, 07:13, 13:13, 19:13 UTC) and manually | `SUPABASE_DB_URL`; optional `STATE_DATA_TOKEN` (why a job on Cloudflare failed), `HEARTBEAT_URL` |
+| Deploy Workers | push to `main` touching `workers/` or `packages/`, and manually | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `STATE_DATA_TOKEN`, `POLIS_KEY` and `OPENSTATES_API_KEY` (fails without them; a fork without the first two skips) |
 | Copy state data to D1 | manually, once, after the first Worker deploy | `SUPABASE_DB_URL`, `STATE_DATA_TOKEN` |
 
 **Sync health** is how you hear that something broke. It opens a GitHub issue when a
@@ -182,7 +184,8 @@ itself fails, and GitHub emails you, only when a problem is new or the check can
 Its summary lists each problem and where the job runs. The same list, without error text, is
 public at `/status/`. A new job or loader needs a row in `private.job_schedule` (its
 name in `sync_state`, a label and how often it runs); a new SQL cron job runs through
-`private.run_db_job`. New cities, courts and states' governor's orders are checked
+`private.run_db_job`. Jobs on Cloudflare are listed in `workers/data/src/jobs.ts`, and the
+check asks the data Worker about them. New cities, courts and states' governor's orders are checked
 without changes.
 
 For a second channel, set the `HEARTBEAT_URL` secret to a dead-man's-switch check
@@ -246,7 +249,8 @@ npx supabase secrets set \
   two hourly limits apart.
 - `STATE_DATA_URL` and `STATE_DATA_TOKEN`: the data Worker's address (e.g.
   `https://data.commonhall.org`) and the `STATE_DATA_TOKEN` you set in GitHub. With
-  both set, `sync-state` also writes state legislature data to Cloudflare D1,
+  both set, `sync-state` writes state bills to Cloudflare D1 too and hands the job to the sync
+  Worker when that is ready,
   `sync-congress-data` sends it Congress's bills, roll calls and members, and
   `sync-public-data` the rest of the public data. The site reads it all there (decisions
   [§133, §148 and §149](decisions.md)); without the secrets it reaches Postgres only.
@@ -296,7 +300,7 @@ is no email to set up. [accounts-security.md](accounts-security.md) says what it
    as `database_id`. In your own copy, also change `routes`, `SITE_ORIGIN` and `RP_ID` there.
 3. Add the `POLIS_KEY` secret in GitHub (step 3d).
 4. Run Actions → **Deploy Workers**. It applies the migrations and deploys the data Worker,
-   then the accounts Worker, which depends on it.
+   then the accounts and sync Workers, which depend on it.
 5. Check: `https://accounts.<domain>/health` answers `{"ok":true,…}`. Create an account on the
    site, save the recovery code, sign out and sign in again.
 
@@ -316,8 +320,8 @@ Supabase's own sign-in is no longer used. Turn off Authentication → Sign In / 
    `SUPABASE_DB_URL='<session pooler string>' npm run load-districts`.) Council
    data then arrives with `sync-boston`, every 15 minutes (no key needed): meetings
    on the first run, then about 3,000 matters over the next couple of hours.
-3. **State data** fills in over the following nights through `sync-state`,
-   Massachusetts first.
+3. **State data** fills in over the following days through the sync Worker's hourly state job,
+   Massachusetts first (`sync-state` in Supabase reads it until that Worker is ready).
 4. **Boston 311, zoning and the Capital Plan** (no key) arrive with their first
    scheduled runs: `sync-boston-311` and `sync-boston-zba` daily, `sync-capital-plan`
    weekly. To load them now, run in the SQL editor:

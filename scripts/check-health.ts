@@ -8,7 +8,8 @@
  *   each gets its issue.
  *
  * With STATE_DATA_URL it also asks the data Worker (public data in Cloudflare D1) whether it
- * answers, holds bills, is under its size limit and still cleans up; with ACCOUNTS_URL, the
+ * answers, holds bills, is under its size limit and still cleans up, and how the jobs that run
+ * on Cloudflare are doing (with STATE_DATA_TOKEN, also what each failed on); with ACCOUNTS_URL, the
  * accounts Worker the same and whether people can join. A problem there is a failure.
  *
  * With HEALTH_FILE it also writes the list there, for scripts/report-health.ts.
@@ -19,7 +20,7 @@
  *   SUPABASE_DB_URL=… STATE_DATA_URL=… ACCOUNTS_URL=… npx tsx scripts/check-health.ts
  */
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { dataWorkerProblem, workerHealthProblem } from '@civic/sync';
+import { dataWorkerProblem, dataWorkerStatus, workerHealthProblem } from '@civic/sync';
 import postgres from 'postgres';
 
 async function main() {
@@ -27,10 +28,23 @@ async function main() {
   if (!url) throw new Error('Set SUPABASE_DB_URL');
   const sql = postgres(url, { max: 1, prepare: false, onnotice: () => undefined });
   try {
-    const problems = await sql<
+    const stored = await sql<
       { kind: string; name: string; label: string; runner: string | null; problem: string; error: string | null }[]
     >`select kind, name, label, runner, problem, error from private.sync_health()`;
     const dataUrl = process.env.STATE_DATA_URL;
+    // Jobs that run on Cloudflare: their own word, not what Supabase still says about them.
+    const there = dataUrl ? await dataWorkerStatus(dataUrl, process.env.STATE_DATA_TOKEN) : [];
+    const problems = stored.filter((p) => !there.some((t) => t.kind === p.kind && t.name === p.name));
+    for (const { kind, name, label, problem, error } of there)
+      if (problem)
+        problems.push({
+          kind,
+          name,
+          label,
+          runner: kind === 'job' ? 'Cloudflare: commonhall-sync' : null,
+          problem,
+          error: error ?? null,
+        });
     const worker = dataUrl ? ((await dataWorkerProblem(dataUrl)) ?? (await workerHealthProblem(dataUrl))) : null;
     if (worker)
       problems.push({

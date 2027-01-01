@@ -1,13 +1,11 @@
 ---
 import Base from '../../layouts/Base.astro';
 import DataStatus from '../../components/DataStatus';
-import { rpc } from '../../lib/rest';
-import type { CoverageRow } from '../../lib/freshness';
-import type { StatusRow } from '../../lib/status';
+import { loadDataCoverage, loadDataStatus } from '../../lib/build-data';
 
-// The build's copy; the page refreshes it on load. Empty before migration 050 is live.
-const initial = await rpc<StatusRow[]>('data_status', {}).catch(() => [] as StatusRow[]);
-const initialCoverage = await rpc<CoverageRow[]>('data_coverage', {}).catch(() => [] as CoverageRow[]);
+// The build's copy; the page refreshes it on load.
+const initial = await loadDataStatus();
+const initialCoverage = await loadDataCoverage();
 ---
 
 <Base
@@ -19,7 +17,7 @@ const initialCoverage = await rpc<CoverageRow[]>('data_coverage', {}).catch(() =
     Everything here is copied from official sources on a schedule. This page shows when each one last arrived, so you
     can tell how current a page is. Problems are checked every six hours and fixed by the maintainer.
   </p>
-  <DataStatus client:load initial={initial ?? []} initialCoverage={initialCoverage ?? []} />
+  <DataStatus client:load {initial} {initialCoverage} />
 </Base>
 
 <style>

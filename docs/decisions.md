@@ -3011,3 +3011,35 @@ updated" that morning while their newest request was from November 10 (§152).
   each), and members, committees and budgets, which have no single newest record.
 - The line no longer waits for the record counts, which take a few seconds when nobody has asked
   lately.
+
+## 157. Scheduled jobs on Cloudflare, starting with state bills
+
+The public data and accounts live in Cloudflare D1, but the jobs that fetch it ran in Supabase,
+which kept a second copy of everything in a database near its 500 MB limit. The jobs now move
+one at a time, state bills first because they are the largest and grow fastest.
+
+- **A Worker of their own** (`workers/sync`), with no address on the internet: only its schedule
+  starts it. The upstream keys are there and not on the data Worker, which answers the public.
+  It writes the data Worker's database directly. An hourly schedule may use 15 minutes, where a
+  Supabase function had two and a half; the state job still takes two, because Open States' daily
+  limit is what bounds it (§153).
+- **One set of rules.** What to read and when stays in `packages/sync` (`state/sync-state.ts`),
+  behind a small interface for where it is stored, so the same tests cover both databases.
+- **The same bookkeeping in D1**: `sync_jobs` (cursor, lease, last success and error) and
+  `api_usage`, with the "overdue" rules of `private.health_rows()`. Jobs are listed in
+  `workers/data/src/jobs.ts`. The data Worker's `/v1/status` reports them without error text; the
+  site and the health check put that in place of what Supabase still says about the same names.
+- **The handover can't run a job twice or not at all.** The new Worker says each hour that it is
+  ready, which needs its key. Supabase's job offers its cursor and today's request count before
+  each run. Once that is taken, Supabase's job never reads the source again, even when Cloudflare
+  is down. Until then it goes on as before. From then on D1 also ignores Supabase's copies of the
+  tables the job writes itself (`state_sessions`, `state_bill_counts`).
+- **Feed events** for state bills are made in D1, with ids from 1,000,000,000,000 so they never
+  meet a copied one. The dedupe key keeps one that Supabase already sent from appearing twice.
+  They are kept 180 days, like the others.
+- **Open States' budget**: 375 requests a day, counted in D1. Address lookups stay in Supabase
+  with their own 75.
+- **Cost**: about 170,000 rows read an hour to count each state's bills, far inside the plan.
+  Nothing new is stored but a few rows of bookkeeping.
+- **A state's page shows its newest change**, which §156 left out: the job reports it per state.
+- **Later**, once it has run there for a while: delete Supabase's job and its state bill tables.

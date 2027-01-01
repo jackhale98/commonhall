@@ -1,0 +1,30 @@
+# CommonHall's sync Worker (docs/decisions.md §157): the scheduled jobs that read the sources,
+# as they leave Supabase. It has no address on the internet: only its schedule starts it.
+# Deployed by .github/workflows/deploy-workers.yml after the data Worker, whose database it
+# writes and whose migrations it relies on.
+name = "commonhall-sync"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "commonhall-state"
+database_id = "a393af19-5e6f-43f7-90c6-2bd1b44ce103"
+
+[secrets]
+required = ["OPENSTATES_API_KEY"]
+
+# State bills. Supabase's copy of the job, which hands over to this one, runs at :07.
+[triggers]
+crons = ["22 * * * *"]
+
+[observability]
+enabled = true
+
+  [observability.logs]
+  enabled = true
+
+  [observability.traces]
+  enabled = false
