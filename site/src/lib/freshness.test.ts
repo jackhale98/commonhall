@@ -24,13 +24,19 @@ const coverage: CoverageRow[] = [
 ];
 
 describe('freshness notes', () => {
-  it('say when a source last updated, relatively in the browser and exactly at build time', () => {
+  it('say when a source was last checked, relatively in the browser and exactly at build time', () => {
     const state = noteState(status, coverage, ['federal-bills'], 'bills:119', now);
     // 19,696 of 19,716 is today's new bills, not a load in progress.
-    expect(state).toEqual({ lastOk: '2026-10-21T15:48:00Z', problem: null, loading: null });
-    expect(noteText(state, 'Congress.gov', 'bills', now, true).fresh).toBe('Updated from Congress.gov 12 minutes ago.');
+    expect(state).toEqual({
+      lastOk: '2026-10-21T15:48:00Z',
+      problem: null,
+      loading: null,
+      newest: null,
+      quiet: false,
+    });
+    expect(noteText(state, 'Congress.gov', 'bills', now, true).fresh).toBe('Checked Congress.gov 12 minutes ago.');
     const built = noteText(state, 'Congress.gov', 'bills', now, false);
-    expect(built.fresh).toBe('Updated from Congress.gov on Oct 21, 2026, 11:48 AM EDT.');
+    expect(built.fresh).toBe('Checked Congress.gov on Oct 21, 2026, 11:48 AM EDT.');
     expect(built.exact).toBe('Oct 21, 2026, 11:48 AM EDT');
   });
 
@@ -45,8 +51,32 @@ describe('freshness notes', () => {
     });
     // Inside a source line that already names the source.
     expect(noteText(noteState(status, [], ['worcester'], undefined, now), '', 'records', now, true).fresh).toBe(
-      'Last updated 3 hours ago.',
+      'Last checked 3 hours ago.',
     );
+  });
+
+  it('say how new the newest record is, and when that is older than usual', () => {
+    const data = (name: string, newest: string, problem: string | null = null): StatusRow => ({
+      ...job(name, null, problem),
+      kind: 'data',
+      newest,
+    });
+    // Boston's 311 in December 2026: the job ran cleanly every day and found nothing.
+    const rows = [
+      job('boston-311', '2026-10-21T10:00:00Z'),
+      data('311:ma-boston', '2026-08-30', 'nothing new since 2026-08-30'),
+      data('311:ma-cambridge', '2026-10-20'),
+    ];
+    const text = (dataset: string) =>
+      noteText(noteState(rows, [], ['boston-311'], undefined, now, dataset), '', 'records', now, true, 'request');
+    expect(text('311:ma-boston')).toMatchObject({
+      fresh: 'Last checked 6 hours ago.',
+      newest: 'Newest request: Aug 30, 2026, older than usual.',
+      delayed: false,
+      quiet: true,
+    });
+    expect(text('311:ma-cambridge')).toMatchObject({ newest: 'Newest request: Oct 20, 2026.', quiet: false });
+    expect(text('311:unknown').newest).toBeNull();
   });
 
   it('say whole records are still loading only when well short of a recent total', () => {

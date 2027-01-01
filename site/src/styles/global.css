@@ -4076,15 +4076,15 @@ p.source-note {
 span.source-note::before {
   content: ' ';
 }
-.source-note > span + span::before,
-.source-note > span + a::before {
+.source-note > span + span::before {
   content: ' ';
 }
 .source-loading {
   color: var(--text);
   font-weight: 600;
 }
-.source-note.is-delayed .source-fresh {
+.source-note.is-delayed .source-fresh,
+.source-newest.is-quiet {
   color: var(--warn);
   font-weight: 600;
 }

@@ -17,7 +17,7 @@ const initialCoverage = await rpc<CoverageRow[]>('data_coverage', {}).catch(() =
   <h1>Data status</h1>
   <p class="lede">
     Everything here is copied from official sources on a schedule. This page shows when each one last arrived, so you
-    can tell how current a page is. Problems are checked daily and fixed by the maintainer.
+    can tell how current a page is. Problems are checked every six hours and fixed by the maintainer.
   </p>
   <DataStatus client:load initial={initial ?? []} initialCoverage={initialCoverage ?? []} />
 </Base>

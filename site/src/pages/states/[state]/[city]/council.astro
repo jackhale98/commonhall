@@ -122,6 +122,9 @@ const slugs = new Map(committees.map((c) => [c.name, c.slug]));
   {facets.total > 0 && (
     <section aria-labelledby="matters-h">
       <h2 id="matters-h">{city.legislationTitle ?? 'Ordinances, orders and resolutions'}</h2>
+      {CITY_JOBS[city.key] && (
+        <DataFreshness jobs={CITY_JOBS[city.key]!.council} dataset={`matters:${city.key}`} record="item" />
+      )}
       <div class="panel">
         <LocalMatters
           client:visible
@@ -177,7 +180,7 @@ const slugs = new Map(committees.map((c) => [c.name, c.slug]));
       ...(facets.total > 0 ? [{ what: 'Council items', source: city.sources.legislation }] : []),
     ]}
   >
-    {CITY_JOBS[city.key] && <DataFreshness jobs={CITY_JOBS[city.key]!.council} inline />}
+    {facets.total === 0 && CITY_JOBS[city.key] && <DataFreshness jobs={CITY_JOBS[city.key]!.council} inline />}
     {facets.types.some((t) => HIDDEN_MATTER_TYPES.includes(t.value)) &&
       ' Consent-agenda resolutions (mostly congratulations and commendations) are hidden unless you include them.'}
     {facets.total > 0 &&

@@ -1,7 +1,8 @@
 ---
 /**
- * How current a section's data is (beside SourceNote, which says where it comes from): "Updated from Congress.gov 12 minutes ago.", a
- * warning when its update job is behind, and, while a source's records are still being
+ * How current a section's data is (beside SourceNote, which says where it comes from):
+ * "Checked Congress.gov 12 minutes ago. Newest change: Jan 1, 2027.", a warning when its
+ * update job is behind or its newest record is older than usual, and, while a source's records are still being
  * loaded, how many we hold ("Still loading: 9,512 of 19,716 bills so far."). Written at
  * build time with the date and time, then refreshed in the browser from
  * public.data_status and public.data_coverage (see lib/freshness.ts).
@@ -13,27 +14,30 @@ import { href } from '../lib/paths';
 interface Props {
   /** The update jobs behind the section (private.job_schedule names). */
   jobs: string | string[];
-  /** Where the data comes from: "Congress.gov" (not needed inline). */
+  /** Where the data comes from: "Congress.gov" (left out where the page names it elsewhere). */
   source?: string;
   /** A public.data_coverage source ("bills:119", "state-bills:MA") when whole records may still be loading. */
   coverage?: string;
   /** What the records are called in the loading line: "bills". */
   what?: string;
+  /** The section's dataset in public.data_status ("scotus"), and what one record is called ("decision"). */
+  dataset?: string;
+  record?: string;
   /** What the section covers by design: "Decisions from October Term 2020 on." */
   scope?: string;
   /**
    * Inside another source line (SourceNote) that already names the source: a span
-   * saying only "Last updated 12 minutes ago."
+   * saying only "Last checked 12 minutes ago."
    */
   inline?: boolean;
 }
 
-const { jobs, coverage, what = 'records', scope, inline = false } = Astro.props;
+const { jobs, coverage, what = 'records', dataset, record = 'record', scope, inline = false } = Astro.props;
 const source = inline ? '' : (Astro.props.source ?? '');
 const jobList = Array.isArray(jobs) ? jobs : [jobs];
 const now = new Date();
-const state = noteState(await loadDataStatus(), await loadDataCoverage(), jobList, coverage, now);
-const text = noteText(state, source, what, now, false);
+const state = noteState(await loadDataStatus(), await loadDataCoverage(), jobList, coverage, now, dataset);
+const text = noteText(state, source, what, now, false, record);
 const Tag = inline ? 'span' : 'p';
 ---
 
@@ -43,6 +47,8 @@ const Tag = inline ? 'span' : 'p';
   data-source={source}
   data-what={what}
   data-coverage={coverage}
+  data-dataset={dataset}
+  data-record={record}
 >
   <span class="source-loading" hidden={!text.loading}>
     {text.loading}
@@ -50,8 +56,11 @@ const Tag = inline ? 'span' : 'p';
   <span class="source-fresh" title={text.exact ?? undefined}>
     {text.fresh}
   </span>
+  <span class:list={['source-newest', { 'is-quiet': text.quiet }]} hidden={!text.newest}>
+    {text.newest}
+  </span>
   {scope && <span class="source-scope">{scope}</span>}
-  <a class="source-status" href={href('status/')} hidden={!text.delayed}>
+  <a class="source-status" href={href('status/')} hidden={!text.delayed && !text.quiet}>
     Data status
   </a>
 </Tag>
