@@ -26,18 +26,17 @@ each file).
 ### Accounts
 
 Sign-in, follows, the feed and discussions need both Workers running, and a site built with their
-addresses. Passkeys work on `http://localhost` without a certificate. In each of
-`workers/data` (port 8788) and `workers/accounts` (port 8787):
+addresses. Passkeys work on `http://localhost` without a certificate.
 
 ```sh
-npx wrangler@4.172.1 d1 migrations apply <database name> --local --persist-to ../../.wrangler-local
-npx wrangler@4.172.1 dev --port <port> --persist-to ../../.wrangler-local \
-  --var SITE_ORIGIN:http://localhost:4321 --var RP_ID:localhost \
-  --var POLIS_KEY:any-32-characters-will-do-locally-1
+SEED="$PWD/workers/data/test/fixtures/polis-check.sql" scripts/local-workers.sh   # the first time
+scripts/local-workers.sh                                                          # after that
+PUBLIC_STATE_DATA_URL=http://localhost:8788 PUBLIC_ACCOUNTS_URL=http://localhost:8787 npm run dev
 ```
 
-Then `PUBLIC_STATE_DATA_URL=http://localhost:8788 PUBLIC_ACCOUNTS_URL=http://localhost:8787` for the
-site. The local data Worker starts empty, and a build refuses to run without bills, so load some first.
+They keep their data in `.wrangler-local` (delete it to start over) and run in the background until
+stopped. The seed is a bill of Congress, a state bill and an open discussion: a build refuses to run
+without bills.
 
 ### Running sync jobs locally
 
