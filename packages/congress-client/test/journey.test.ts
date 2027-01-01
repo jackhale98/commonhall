@@ -78,6 +78,18 @@ describe('billJourney', () => {
     ]);
   });
 
+  it('says a signed bill was signed, until its law number arrives', () => {
+    expect(
+      path('hr', 'law', [
+        ['2025-03-31', 'Introduced in House'],
+        ['2026-12-01', 'Passed/agreed to in House: On passage Passed by voice vote.'],
+        ['2026-12-10', 'Passed/agreed to in Senate: Passed Senate without amendment by Unanimous Consent.'],
+        ['2026-12-20', 'Presented to President.'],
+        ['2026-12-30', 'Signed by President.'],
+      ]).at(-1),
+    ).toBe('president Signed');
+  });
+
   it('shows a veto and the vote to override it', () => {
     expect(
       path('hr', 'vetoed', [

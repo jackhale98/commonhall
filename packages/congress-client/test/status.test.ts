@@ -41,6 +41,7 @@ describe('deriveStatus', () => {
       'passed_both',
     ],
     [[a('Presented to President.', 'President')], 'to_president'],
+    [[a('Presented to President.'), a('Signed by President.', 'President')], 'law'],
     [[a('Presented to President.'), a('Vetoed by President.', 'Veto')], 'vetoed'],
     [[a('Vetoed by President.', 'Veto'), a('Became Public Law No: 119-99.', 'BecameLaw')], 'law'],
     [[a('Pocket Vetoed by President.')], 'vetoed'],
