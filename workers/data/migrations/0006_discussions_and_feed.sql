@@ -46,6 +46,8 @@ create index discussion_requests_asked_idx on discussion_requests (asked_at);
 create table followed_targets (
   target_type text not null,
   target_id text not null,
+  -- When the accounts Worker last named it (milliseconds). Each hour what it no longer names goes.
+  named_at integer not null,
   primary key (target_type, target_id)
 ) strict, without rowid;
 

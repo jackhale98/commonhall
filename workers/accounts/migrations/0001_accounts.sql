@@ -7,7 +7,13 @@ create table accounts (
   -- 128 random bits. Also the passkey's "user handle", which is why it means nothing.
   id text primary key not null check (length(id) = 22),
   -- SHA-256 of the recovery code (160 random bits, so a plain hash can't be guessed).
-  recovery_hash text not null unique check (length(recovery_hash) = 43),
+  -- Null until its owner says they saved it.
+  recovery_hash text unique check (length(recovery_hash) = 43),
+  -- One made since, which works too. It takes the other's place once its owner says they saved
+  -- it, so a reply lost on the way or a closed page never leaves someone with a dead code.
+  new_recovery_hash text unique check (length(new_recovery_hash) = 43),
+  -- 1 from using a recovery code until a new one is saved.
+  recovery_used integer not null default 0 check (recovery_used in (0, 1)),
   -- 1 for people who manage discussions. Turned on only by hand, with SQL in the
   -- Cloudflare dashboard, so a stolen session can't make a maintainer. Recovery turns it off.
   maintainer integer not null default 0 check (maintainer in (0, 1))
@@ -21,11 +27,10 @@ create table passkeys (
   public_key text not null check (length(public_key) between 1 and 4000),
   -- Uses so far, where the authenticator counts them: a copy that falls behind is refused.
   counter integer not null default 0,
-  -- The day, so someone can tell their passkeys apart; also caps new accounts per day.
+  -- The day, so someone can tell their passkeys apart.
   added_on text not null check (added_on glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
 ) strict, without rowid;
 create index passkeys_account_idx on passkeys (account_id);
-create index passkeys_added_idx on passkeys (added_on);
 
 create table sessions (
   -- SHA-256 of the cookie's 256 random bits: this table can't be used to sign in.
@@ -35,9 +40,7 @@ create table sessions (
   expires_at integer not null,
   -- Until when this session may change passkeys, make a recovery code or delete the account.
   -- Set to 0 by the hourly clean-up once it has passed, for the same reason.
-  trusted_until integer not null,
-  -- 1 when it began with the recovery code, which the next new passkey then replaces.
-  recovering integer not null default 0 check (recovering in (0, 1))
+  trusted_until integer not null
 ) strict, without rowid;
 create index sessions_account_idx on sessions (account_id);
 create index sessions_expires_idx on sessions (expires_at);
@@ -52,12 +55,21 @@ create table challenges (
 ) strict;
 create index challenges_expires_idx on challenges (expires_at);
 
+-- How many accounts were made today, for the daily limit: past it this check fails, and the
+-- account with it.
+create table new_accounts (
+  day text primary key not null,
+  n integer not null check (n <= 1000)
+) strict;
+
 create table follows (
   account_id text not null references accounts (id) on delete cascade,
   target_type text not null,
   target_id text not null check (length(target_id) between 1 and 200),
   primary key (account_id, target_type, target_id)
 ) strict, without rowid;
+-- The hourly list of everything followed is read in this order.
+create index follows_target_idx on follows (target_type, target_id);
 
 -- What maintainers saved or tried to, kept a year, even if the account is deleted. The one table that says who did what, and when.
 create table maintainer_log (

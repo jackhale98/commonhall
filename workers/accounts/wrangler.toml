@@ -42,7 +42,7 @@ name = "SIGN_UP_LIMITER"
 namespace_id = "2004"
 
   [ratelimits.simple]
-  limit = 5
+  limit = 3
   period = 60
 
 [[ratelimits]]
@@ -51,6 +51,15 @@ namespace_id = "2003"
 
   [ratelimits.simple]
   limit = 120
+  period = 60
+
+# Following and unfollowing, which write.
+[[ratelimits]]
+name = "FOLLOW_LIMITER"
+namespace_id = "2006"
+
+  [ratelimits.simple]
+  limit = 30
   period = 60
 
 # A deploy without it fails: it makes the Pol.is ids (src/crypto.ts).

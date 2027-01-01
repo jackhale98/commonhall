@@ -130,6 +130,15 @@ describe('sync-scotus', () => {
     await serve([original, revision]);
     const rows = await sql`select cluster_id, case_name from public.scotus_cases order by cluster_id`;
     expect(rows).toEqual([{ cluster_id: String(original.cluster_id), case_name: 'Trump v. United States' }]);
+    // One that people discuss stays (CLAUDE.md rule 5).
+    await sql`delete from public.scotus_cases`;
+    await sql`insert into private.kept_targets values ('scotus_case', '99000001')`;
+    for (const results of [[revision], [original, revision]]) {
+      await sql`delete from public.sync_state where job = ${SCOTUS_JOB}`;
+      await serve(results);
+    }
+    await sql`delete from private.kept_targets where target_id = '99000001'`;
+    expect(await sql`select 1 from public.scotus_cases`).toHaveLength(2);
   });
 
   it('is public to read', async () => {

@@ -21,12 +21,15 @@ export interface Env {
     list(): Promise<(Discussion & { created_at: string })[]>;
     requested(): Promise<{ target_type: string; target_id: string; requests: number; latest: number }[]>;
     clearRequests(type: string, id: string, until: number): Promise<number>;
-    /** What at least one account follows, never whose. `add` leaves the rest as it is. */
-    setFollowed(list: Item[], add: boolean): Promise<void>;
+    /** What at least one account follows, never whose. */
+    addFollowed(list: Item[]): Promise<void>;
+    /** Once all of it was added again: drop the rest. */
+    dropUnfollowed(since: number): Promise<void>;
   };
   SIGN_IN_LIMITER: RateLimiter;
   SIGN_UP_LIMITER: RateLimiter;
   API_LIMITER: RateLimiter;
+  FOLLOW_LIMITER: RateLimiter;
 }
 
 /** An answer to send as it is. `code` is for the site to act on, `message` for the reader. */

@@ -1,8 +1,8 @@
 /** What people do on the site (docs/decisions.md §150): the feed, discussions and asking for one. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_REQUESTS_AN_HOUR, saveDiscussion, setFollowed } from '../src/discussions.ts';
+import { MAX_REQUESTS_AN_HOUR, addFollowed, dropUnfollowed, saveDiscussion } from '../src/discussions.ts';
 import worker from '../src/index.ts';
-import { testDb } from './sqlite.ts';
+import { put, testDb } from './sqlite.ts';
 
 const SITE = 'https://commonhall.org';
 const TOKEN = 'test-token-that-is-long-enough-to-count-0123456789';
@@ -39,6 +39,11 @@ const draft = {
   target_type: 'bill',
   target_id: '119-hr-1',
   status: 'draft',
+};
+
+/** Bills 119-hr-0 to 119-hr-(n - 1). */
+const bills = (n: number) => {
+  for (let i = 0; i < n; i++) put(db, 'bills', { id: `119-hr-${i}` });
 };
 
 function fill() {
@@ -151,6 +156,7 @@ describe('discussions', () => {
 });
 
 describe('asking for a discussion', () => {
+  beforeEach(() => bills(MAX_REQUESTS_AN_HOUR + 1));
   const ask = (n: number, on = true, id = '119-hr-1') =>
     post('/v1/discussion-requests', { type: 'bill', id, token: String(n).padStart(22, 'a'), on });
   const asked = async () => (await get('/v1/discussion-state?type=bill&id=119-hr-1')).count;
@@ -169,6 +175,8 @@ describe('asking for a discussion', () => {
     expect((await post('/v1/discussion-requests', body, 'https://evil.example')).status).toBe(403);
     expect((await post('/v1/discussion-requests', { ...body, type: 'member' })).status).toBe(400);
     expect((await post('/v1/discussion-requests', { ...body, token: 'short' })).status).toBe(400);
+    // Made up, so it would only fill the table and the maintainers' list.
+    expect((await post('/v1/discussion-requests', { ...body, id: '119-hr-99999' })).status).toBe(404);
     for (let n = 0; n < MAX_REQUESTS_AN_HOUR; n++) expect((await ask(n, true, `119-hr-${n}`)).status).toBe(200);
     expect((await ask(999)).status).toBe(429);
     later(3700);
@@ -193,7 +201,11 @@ describe('asking for a discussion', () => {
 });
 
 it('tells the syncs, and only them, what to keep', async () => {
-  await setFollowed(db, [MEMBER, BILL]);
+  put(db, 'members', { bioguide_id: 'A000001' });
+  put(db, 'local_matters', { id: 'ma-boston-1' });
+  bills(2);
+  // Something not in the public data isn't listed, or made-up ids could fill the list.
+  await addFollowed(db, [MEMBER, BILL, { type: 'bill', id: 'made-up' }]);
   await saveDiscussion(db, { ...draft, target_id: '119-hr-7' }, true);
   await post('/v1/discussion-requests', { type: 'local_matter', id: 'ma-boston-1', token: 'a'.repeat(22), on: true });
   const kept = (token: string) =>
@@ -211,4 +223,39 @@ it('tells the syncs, and only them, what to keep', async () => {
   expect(targets.map((t) => t.id).sort()).toEqual(['119-hr-1', '119-hr-7', 'A000001', 'ma-boston-1']);
   expect((await get('/v1/t/followed_targets')).error).toBe('not found');
   expect((await get('/v1/t/discussion_requests')).error).toBe('not found');
+});
+
+it('knows every kind of item the site asks about by the id the site gives it', async () => {
+  put(db, 'state_bills', { id: 'ocd-bill/1' });
+  put(db, 'executive_orders', { document_number: '2026-1' });
+  put(db, 'scotus_cases', { cluster_id: 77 });
+  put(db, 'capital_projects', { city: 'ma-boston', proj_id: 'CCC25057' });
+  put(db, 'state_executive_orders', { state: 'MA', number: 635, label: '635' });
+  put(db, 'state_executive_orders', { state: 'CT', number: 3, label: '26-3' });
+  put(db, 'state_court_cases', { cluster_id: 10123456, state: 'MA' });
+  const ask = async (type: string, id: string) =>
+    (await post('/v1/discussion-requests', { type, id, token: 'a'.repeat(22), on: true })).status;
+  for (const [type, id] of [
+    ['state_bill', 'ocd-bill/1'],
+    ['executive_order', '2026-1'],
+    ['scotus_case', '77'],
+    ['capital_project', 'ma-boston-CCC25057'],
+    ['state_order', 'ma-635'],
+    ['state_order', 'ct-26-3'],
+    ['state_court_case', 'ma-10123456'],
+  ])
+    expect(await ask(type!, id!), id).toBe(200);
+  expect(await ask('state_court_case', 'ct-10123456')).toBe(404);
+});
+
+it('keeps a follow made while the hourly list was being read', async () => {
+  bills(3);
+  const left = () => db.raw.prepare('select target_id as id from followed_targets order by 1').all();
+  await addFollowed(db, [{ type: 'bill', id: '119-hr-0' }]);
+  later(3600);
+  const since = Date.now();
+  await addFollowed(db, [{ type: 'bill', id: '119-hr-1' }]);
+  await addFollowed(db, [{ type: 'bill', id: '119-hr-2' }]);
+  await dropUnfollowed(db, since);
+  expect(left()).toEqual([{ id: '119-hr-1' }, { id: '119-hr-2' }]);
 });

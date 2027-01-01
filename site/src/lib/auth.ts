@@ -72,7 +72,10 @@ export interface Account {
   /** A passkey was used in the last few minutes. */
   trusted: boolean;
   /** Got back in with the recovery code and hasn't added a passkey yet. */
+  /** The recovery code was used, and no new one has been saved since. */
   recovering: boolean;
+  /** Whether they ever said they saved a recovery code. */
+  codeSaved: boolean;
   passkeys: { id: string; addedOn: string }[];
   follows: { type: string; id: string }[];
 }
@@ -162,8 +165,8 @@ const same = (a: { type: string; id: string }, b: { type: string; id: string }) 
 
 export async function followMany(targets: PendingTarget[]): Promise<void> {
   const list = targets.map((t) => ({ type: t.targetType, id: t.targetId }));
-  // The Worker takes 100 at a time.
-  for (let i = 0; i < list.length; i += 100) await call('follows', { targets: list.slice(i, i + 100) });
+  // The Worker takes 50 at a time.
+  for (let i = 0; i < list.length; i += 50) await call('follows', { targets: list.slice(i, i + 50) });
   await changeFollows((have) => [...have, ...list.filter((t) => !have.some((h) => same(h, t)))]);
 }
 

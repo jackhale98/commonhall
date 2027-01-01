@@ -46,3 +46,21 @@ export function testDb(migrations: URL = MIGRATIONS): D1Database & { raw: Databa
     },
   };
 }
+
+/** Store a row, with something in every other column that needs a value. */
+export function put(db: ReturnType<typeof testDb>, table: string, values: Record<string, string | number>): void {
+  const columns = db.raw.prepare(`select name, type, "notnull" as needed, dflt_value, pk from pragma_table_info(?)`);
+  const row: Record<string, string | number> = { ...values };
+  for (const c of columns.all(table) as {
+    name: string;
+    type: string;
+    needed: number;
+    dflt_value: unknown;
+    pk: number;
+  }[])
+    if (c.needed && c.dflt_value === null && !(c.name in row)) row[c.name] = /text/i.test(c.type) ? 'x' : 0;
+  const names = Object.keys(row);
+  db.raw
+    .prepare(`insert into ${table} (${names.join(', ')}) values (${names.map(() => '?').join(', ')})`)
+    .run(...Object.values(row));
+}

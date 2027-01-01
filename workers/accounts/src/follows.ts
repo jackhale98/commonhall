@@ -11,7 +11,7 @@ export const FOLLOW_TYPES = [
   'discussion',
 ] as const;
 export const MAX_FOLLOWS = 500;
-const MAX_AT_ONCE = 100;
+const MAX_AT_ONCE = 50;
 
 export interface Target {
   type: string;
@@ -69,13 +69,26 @@ export async function unfollow(db: D1Database, accountId: string, list: Target[]
   );
 }
 
+const PAGE = 2000;
+
 /**
- * Tell the data Worker what anyone follows, as one list with nobody's name on it, so the syncs
- * don't delete it (CLAUDE.md rule 5). Discussions aren't synced.
+ * Tell the data Worker everything anyone follows, as one list with nobody's name on it, so the
+ * syncs don't delete it (CLAUDE.md rule 5). Discussions aren't synced. In pages, because D1
+ * takes no value over 2 MB; what isn't named any more is dropped only after the last.
  */
 export async function shareFollowed(env: Env): Promise<void> {
-  const { results } = await env.DB.prepare(
-    "select distinct target_type as type, target_id as id from follows where target_type <> 'discussion'",
-  ).all<Target>();
-  await env.DISCUSSIONS.setFollowed(results, false);
+  const since = Date.now();
+  let last: Target = { type: '', id: '' };
+  for (;;) {
+    const { results } = await env.DB.prepare(
+      `select distinct target_type as type, target_id as id from follows
+        where target_type <> 'discussion' and (target_type, target_id) > (?, ?) order by 1, 2 limit ?`,
+    )
+      .bind(last.type, last.id, PAGE)
+      .all<Target>();
+    if (results.length) await env.DISCUSSIONS.addFollowed(results);
+    if (results.length < PAGE) break;
+    last = results.at(-1)!;
+  }
+  await env.DISCUSSIONS.dropUnfollowed(since);
 }

@@ -65,7 +65,9 @@ export default function DiscussionRequest({ targetType, targetId, built }: Props
           ? 'This browser keeps nothing for this site, so it can’t ask.'
           : status === 429 || status === 503
             ? 'Too many requests just now. Please try again in a few minutes.'
-            : 'Couldn’t save that; please try again.',
+            : status === 404
+              ? 'We only just added this item. Please try again in an hour.'
+              : 'Couldn’t save that; please try again.',
       );
     } finally {
       setBusy(false);

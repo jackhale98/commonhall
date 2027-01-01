@@ -17,6 +17,7 @@ import {
   newRecoveryCode,
   recover,
   removePasskey,
+  savedRecoveryCode,
   signIn,
   signInOptions,
   signUp,
@@ -49,6 +50,9 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
     )
       .bind(session.accountId)
       .all();
+    const code = await env.DB.prepare('select recovery_hash is not null as saved from accounts where id = ?')
+      .bind(session.accountId)
+      .first<{ saved: number }>();
     return {
       body: {
         // Shown to its owner, who needs it to be made a maintainer.
@@ -56,6 +60,8 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
         maintainer: session.maintainer,
         trusted: session.trusted,
         recovering: session.recovering,
+        // Whether its owner ever said they saved a recovery code.
+        codeSaved: code?.saved === 1,
         passkeys,
         follows: await listFollows(env.DB, session.accountId),
       },
@@ -79,6 +85,9 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
     body: await removePasskey(env, session, String(body.id ?? '')),
   }),
   'POST /v1/recovery-code': async (env, session) => ({ body: await newRecoveryCode(env, session) }),
+  'POST /v1/recovery-code/saved': async (env, session, body) => ({
+    body: await savedRecoveryCode(env, session, body),
+  }),
   'POST /v1/sign-out': async (env, session) => {
     await env.DB.prepare('delete from sessions where token_hash = ?').bind(session.tokenHash).run();
     return { body: {}, setCookie: clearCookie };
@@ -89,12 +98,14 @@ const SIGNED_IN: Record<string, (env: Env, session: Session, body: Body) => Prom
   },
   'POST /v1/follows': async (env, session, body) => {
     const list = targets(body.targets);
-    await follow(env.DB, session.accountId, list);
-    // At once, so nothing new is deleted before the hourly list. That one catches a failure here.
-    await env.DISCUSSIONS.setFollowed(
-      list.filter((t) => t.type !== 'discussion'),
-      true,
-    ).catch(() => undefined);
+    try {
+      await follow(env.DB, session.accountId, list);
+    } finally {
+      // At once, so nothing new is deleted before the hourly list, and also when only some of
+      // it fitted. The hourly list catches a failure here.
+      const synced = list.filter((t) => t.type !== 'discussion');
+      if (synced.length) await env.DISCUSSIONS.addFollowed(synced).catch(() => undefined);
+    }
     return { body: {} };
   },
   'POST /v1/follows/remove': async (env, session, body) => {
@@ -132,10 +143,15 @@ async function handle(request: Request, env: Env, url: URL): Promise<Reply & { s
   if (!open && !signedIn) throw new Refusal(404, 'not_found', 'Not found.');
 
   const { success } = await (open ? env.SIGN_IN_LIMITER : env.API_LIMITER).limit({ key: clientKey(request) });
-  // New accounts share a limit for the day, so no one network may use much of it.
+  // New accounts share a limit for the day, which one network then needs hours to use up.
   const mayJoin =
     route !== 'POST /v1/sign-up/options' || (await env.SIGN_UP_LIMITER.limit({ key: networkKey(request) })).success;
-  if (!success || !mayJoin)
+  // Each change writes up to 50 rows, and writes are what D1 charges for.
+  const mayFollow =
+    !url.pathname.startsWith('/v1/follows') ||
+    request.method !== 'POST' ||
+    (await env.FOLLOW_LIMITER.limit({ key: clientKey(request) })).success;
+  if (!success || !mayJoin || !mayFollow)
     throw new Refusal(429, 'slow_down', 'Too many requests. Please wait a minute and try again.');
 
   const body = request.method === 'POST' ? await readBody(request) : {};

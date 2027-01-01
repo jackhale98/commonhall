@@ -137,6 +137,8 @@ export async function allDiscussions(db: D1Database): Promise<(Discussion & { cr
 const KEEP_DAYS = 180;
 /** New requests an hour, everyone together: a brake beside the limit per client. */
 export const MAX_REQUESTS_AN_HOUR = 300;
+/** And a day, which bounds the table: 180 days of them are about 40 MB. */
+export const MAX_REQUESTS_A_DAY = 1000;
 const ID = /^[\w.:/-]{1,200}$/;
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -144,6 +146,23 @@ export interface Item {
   type: string;
   id: string;
 }
+
+/** SQL for whether the public data has an item. `type` and `id` are SQL too, never values. */
+const isHeld = (type: string, id: string) => `case ${type}
+    when 'bill' then exists (select 1 from bills where id = ${id})
+    when 'member' then exists (select 1 from members where bioguide_id = ${id})
+    when 'state_bill' then exists (select 1 from state_bills where id = ${id})
+    when 'state_legislator' then exists (select 1 from state_legislators where id = ${id})
+    when 'local_matter' then exists (select 1 from local_matters where id = ${id})
+    when 'local_official' then exists (select 1 from local_officials where id = ${id})
+    when 'executive_order' then exists (select 1 from executive_orders where document_number = ${id})
+    when 'scotus_case' then exists (select 1 from scotus_cases where cluster_id = cast(${id} as integer))
+    when 'capital_project' then exists (select 1 from capital_projects where city || '-' || proj_id = ${id})
+    when 'state_order' then exists (
+      select 1 from state_executive_orders where lower(state || '-' || label) = ${id})
+    when 'state_court_case' then exists (
+      select 1 from state_court_cases where cluster_id = cast(substr(${id}, 4) as integer) and lower(state) = substr(${id}, 1, 2))
+    else 0 end`;
 
 export function item(type: unknown, id: unknown): Item {
   if (typeof type !== 'string' || !TARGET_TYPES.includes(type) || typeof id !== 'string' || !ID.test(id))
@@ -166,7 +185,7 @@ export async function discussionState(db: D1Database, { type, id }: Item) {
 }
 
 /** Ask for a discussion of an item, or take that back. The token names the browser for this item only. */
-export async function request(db: D1Database, body: Record<string, unknown>): Promise<'ok' | 'busy'> {
+export async function request(db: D1Database, body: Record<string, unknown>): Promise<'ok' | 'busy' | 'unknown'> {
   const { type, id } = item(body.type, body.id);
   const token = body.token;
   if (typeof token !== 'string' || !/^[\w-]{22}$/.test(token)) throw new QueryError('token: 22 random characters');
@@ -177,14 +196,20 @@ export async function request(db: D1Database, body: Record<string, unknown>): Pr
       .run();
     return 'ok';
   }
-  // The brake is part of the statement, so requests at once can't pass it.
+  const held = await db
+    .prepare(`select ${isHeld('?1', '?2')} as held`)
+    .bind(type, id)
+    .first<{ held: number }>();
+  if (!held?.held) return 'unknown';
+  // The brakes are part of the statement, so requests at once can't pass them.
   const { meta } = await db
     .prepare(
       `insert into discussion_requests (target_type, target_id, token, asked_at)
        select ?1, ?2, ?3, ?4 where (select count(*) from discussion_requests where asked_at > ?4 - 3600) < ?5
+          and (select count(*) from discussion_requests where asked_at > ?4 - 86400) < ?6
        on conflict do update set asked_at = asked_at`,
     )
-    .bind(type, id, token, now(), MAX_REQUESTS_AN_HOUR)
+    .bind(type, id, token, now(), MAX_REQUESTS_AN_HOUR, MAX_REQUESTS_A_DAY)
     .run();
   return meta?.changes ? 'ok' : 'busy';
 }
@@ -210,28 +235,31 @@ export async function clearRequests(db: D1Database, type: unknown, id: unknown, 
   return meta?.changes ?? 0;
 }
 
-/** Replace the list of what anyone follows, or (`add`) only add to it. */
-export async function setFollowed(db: D1Database, list: Item[], add = false): Promise<void> {
-  const text = JSON.stringify(list.map((t) => [t.type, t.id]));
-  const insert = db
+/**
+ * Note things that someone follows. Only what is here is kept, so made-up ids can't grow the
+ * list past the public data. Something not copied here yet is noted within the hour.
+ */
+export async function addFollowed(db: D1Database, list: Item[]): Promise<void> {
+  await db
     .prepare(
-      `insert into followed_targets (target_type, target_id)
-       select distinct value ->> 0, value ->> 1 from json_each(?) where true on conflict do nothing`,
+      `insert into followed_targets (target_type, target_id, named_at)
+       select distinct j.value ->> 0, j.value ->> 1, ?2 from json_each(?1) j
+        where ${isHeld('j.value ->> 0', 'j.value ->> 1')}
+       on conflict do update set named_at = excluded.named_at`,
     )
-    .bind(text);
-  await db.batch(
-    add
-      ? [insert]
-      : [
-          db
-            .prepare(
-              `delete from followed_targets
-                where (target_type, target_id) not in (select value ->> 0, value ->> 1 from json_each(?))`,
-            )
-            .bind(text),
-          insert,
-        ],
-  );
+    .bind(JSON.stringify(list.map((t) => [t.type, t.id])), Date.now())
+    .run();
+}
+
+/**
+ * Once everything followed has been named again: drop what wasn't since `since` (milliseconds).
+ * The minute's grace covers a follow made while the list was being read, and clocks that differ.
+ */
+export async function dropUnfollowed(db: D1Database, since: number): Promise<void> {
+  await db
+    .prepare('delete from followed_targets where named_at < ?')
+    .bind(since - 60_000)
+    .run();
 }
 
 /** Everything a sync must not delete: followed, discussed (drafts too) or asked about. */

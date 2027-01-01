@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientKey, networkKey } from '../../data/src/client.ts';
 import {
+  addFollowed,
   allDiscussions,
   clearRequests,
+  dropUnfollowed,
   removeDiscussion,
   request as ask,
   requested,
   saveDiscussion,
-  setFollowed,
 } from '../../data/src/discussions.ts';
-import { testDb } from '../../data/test/sqlite.ts';
+import { put, testDb } from '../../data/test/sqlite.ts';
 import type { Env } from '../src/http.ts';
 import worker from '../src/index.ts';
 import { recoveryCode, recoveryHash } from '../src/crypto.ts';
@@ -23,6 +24,8 @@ beforeEach(() => {
   vi.useRealTimers();
   db = testDb(new URL('../migrations/', import.meta.url));
   data = testDb();
+  put(data, 'bills', { id: '119-hr-1' });
+  put(data, 'local_matters', { id: 'ma-boston-1' });
   const open = { limit: async () => ({ success: true }) };
   env = {
     DB: db,
@@ -32,13 +35,15 @@ beforeEach(() => {
     SIGN_IN_LIMITER: open,
     SIGN_UP_LIMITER: open,
     API_LIMITER: open,
+    FOLLOW_LIMITER: open,
     DISCUSSIONS: {
       save: (input, create) => saveDiscussion(data, input, create),
       remove: (id) => removeDiscussion(data, id),
       list: () => allDiscussions(data),
       requested: () => requested(data),
       clearRequests: (type, id, until) => clearRequests(data, type, id, until),
-      setFollowed: (list, add) => setFollowed(data, list, add),
+      addFollowed: (list) => addFollowed(data, list),
+      dropUnfollowed: (since) => dropUnfollowed(data, since),
     },
   };
 });
@@ -99,9 +104,9 @@ describe('signing up and in', () => {
     );
     // A new column is a decision: say why in docs/accounts-security.md, then add it here.
     expect(columns).toEqual([
-      ['id', 'recovery_hash', 'maintainer'],
+      ['id', 'recovery_hash', 'new_recovery_hash', 'recovery_used', 'maintainer'],
       ['id', 'account_id', 'public_key', 'counter', 'added_on'],
-      ['token_hash', 'account_id', 'expires_at', 'trusted_until', 'recovering'],
+      ['token_hash', 'account_id', 'expires_at', 'trusted_until'],
       ['account_id', 'target_type', 'target_id'],
     ]);
     // Neither the cookie nor the recovery code can be read back out of the database.
@@ -292,10 +297,44 @@ describe('passkeys and recovery', () => {
     const [a, b] = [new Browser(), new Browser()];
     const { key } = await a.signUp();
     await b.signIn(key);
-    await a.call('POST /v1/recovery-code');
+    const { recoveryCode: code } = await a.call('POST /v1/recovery-code');
+    await b.call('GET /v1/account');
+    expect(b.last.status).toBe(200);
+    await a.call('POST /v1/recovery-code/saved', { code });
     expect((await b.call('GET /v1/account')).error).toBe('signed_out');
     await a.call('GET /v1/account');
     expect(a.last.status).toBe(200);
+  });
+
+  it('never leaves someone with a dead code when a new one is lost on the way', async () => {
+    const [a, b] = [new Browser(), new Browser()];
+    const { recoveryCode: first, key } = await a.signUp();
+    expect((await a.call('GET /v1/account')).codeSaved).toBe(false);
+    await a.call('POST /v1/recovery-code/saved', { code: first });
+    expect((await a.call('GET /v1/account')).codeSaved).toBe(true);
+    // Made, but never seen or never confirmed: both work.
+    const { recoveryCode: second } = await a.call('POST /v1/recovery-code');
+    await b.call('POST /v1/recover', { code: first });
+    expect(b.last.status).toBe(200);
+    await b.call('POST /v1/recover', { code: second });
+    expect(b.last.status).toBe(200);
+    expect((await b.call('POST /v1/recovery-code/saved', { code: first })).error).toBe('wrong_code');
+    await b.call('POST /v1/recovery-code/saved', { code: second });
+    expect(b.last.status).toBe(200);
+    expect((await a.call('POST /v1/recover', { code: first })).error).toBe('wrong_code');
+    // Another account's code confirms nothing.
+    await a.signIn(key);
+    const { recoveryCode: others } = await new Browser().signUp();
+    expect((await a.call('POST /v1/recovery-code/saved', { code: others })).error).toBe('wrong_code');
+  });
+
+  it('replaces a used code even after confirming with a passkey in between', async () => {
+    const b = new Browser();
+    const { recoveryCode: code, key } = await b.signUp();
+    await b.call('POST /v1/recover', { code });
+    await b.signIn(key, undefined, { confirm: true });
+    expect((await b.call('GET /v1/account')).recovering).toBe(true);
+    expect((await b.addPasskey()).recoveryCode).toMatch(/^.{39}$/);
   });
 
   it('adds and removes passkeys, but never the last, and signs out other browsers on removal', async () => {
@@ -330,7 +369,8 @@ describe('passkeys and recovery', () => {
     expect((await a.call('GET /v1/account')).error).toBe('signed_out');
     const { recoveryCode: next } = await b.addPasskey();
     expect(next).toMatch(/^.{39}$/);
-    // Only the recovery itself gives a new code; a passkey added later doesn't.
+    await b.call('POST /v1/recovery-code/saved', { code: next });
+    // Only a recovery gives a new code; a passkey added later doesn't.
     expect(await b.addPasskey()).toEqual({});
     const c = new Browser();
     expect((await c.call('POST /v1/recover', { code })).error).toBe('wrong_code');
@@ -394,8 +434,8 @@ describe('follows', () => {
   it('stop at 500 and refuse what can’t be followed', async () => {
     const b = new Browser();
     await b.signUp();
-    for (let i = 0; i < 5; i++) {
-      const targets = Array.from({ length: 100 }, (_, n) => ({ type: 'bill', id: `119-hr-${i * 100 + n}` }));
+    for (let i = 0; i < 10; i++) {
+      const targets = Array.from({ length: 50 }, (_, n) => ({ type: 'bill', id: `119-hr-${i * 50 + n}` }));
       await b.call('POST /v1/follows', { targets });
       expect(b.last.status).toBe(200);
     }
@@ -411,7 +451,7 @@ describe('follows', () => {
       [{ type: 'account', id: 'x' }],
       [{ type: 'bill', id: '<script>' }],
       [{ type: 'bill', id: 'x'.repeat(201) }],
-      Array(101).fill({ type: 'bill', id: 'x' }),
+      Array(51).fill({ type: 'bill', id: 'x' }),
     ])
       expect((await b.call('POST /v1/follows', { targets })).error).toBe('bad_request');
   });
@@ -570,14 +610,31 @@ describe('the data Worker', () => {
     ]);
     // Still followed by one of them: kept. Followed by nobody: gone with the hourly list.
     await b.call('POST /v1/follows/remove', { targets: [bill, matter] });
+    later(61);
     await worker.scheduled(null, env);
     expect(followed()).toEqual([{ target_type: 'bill', target_id: '119-hr-1' }]);
+  });
+
+  it('hears of a follow that only partly fitted, and of more than one page of them', async () => {
+    const b = new Browser();
+    await b.signUp();
+    db.raw.exec(`with recursive n (i) as (select 1 union all select i + 1 from n where i < 499)
+      insert into follows select (select id from accounts), 'member', 'M' || i from n`);
+    const both = ['119-hr-1', '119-hr-2'].map((id) => ({ type: 'bill', id }));
+    expect((await b.call('POST /v1/follows', { targets: both })).error).toBe('too_many');
+    expect(followed()).toEqual([{ target_type: 'bill', target_id: '119-hr-1' }]);
+    db.raw.exec(`with recursive n (i) as (select 1 union all select i + 1 from n where i < 4500)
+      insert into follows select (select id from accounts), 'bill', 'x-' || i from n`);
+    const pages: number[] = [];
+    env.DISCUSSIONS.addFollowed = async (list) => void pages.push(list.length);
+    await worker.scheduled(null, env);
+    expect(pages).toEqual([2000, 2000, 1000]);
   });
 
   it('being down doesn’t stop a follow or the clean-up, but /health says so', async () => {
     const b = new Browser();
     await b.signUp();
-    env.DISCUSSIONS.setFollowed = async () => {
+    env.DISCUSSIONS.addFollowed = async () => {
       throw new Error('down');
     };
     await b.call('POST /v1/follows', { targets: [{ type: 'bill', id: '119-hr-1' }] });
@@ -653,6 +710,10 @@ describe('the edges', () => {
     expect((await b.call('POST /v1/sign-up/options')).error).toBe('slow_down');
     await b.signIn(key);
     expect(b.last.status).toBe(200);
+    env.FOLLOW_LIMITER = { limit: async () => ({ success: false }) };
+    expect((await b.call('POST /v1/follows', { targets: [{ type: 'bill', id: 'x' }] })).error).toBe('slow_down');
+    await b.call('GET /v1/account');
+    expect(b.last.status).toBe(200);
     env.API_LIMITER = { limit: async () => ({ success: false }) };
     expect((await b.call('GET /v1/account')).error).toBe('slow_down');
   });
@@ -717,10 +778,10 @@ describe('the edges', () => {
     await b.signUp();
     const c = new Browser();
     const waiting = new Authenticator().create(await c.call('POST /v1/sign-up/options'));
-    const add = db.raw.prepare(
-      "insert into passkeys (id, account_id, public_key, added_on) select ?, id, 'x', ? from accounts",
-    );
-    for (let i = 0; i < 999; i++) add.run(`k${i}`, new Date().toISOString().slice(0, 10));
+    // A second passkey is not a new account.
+    await b.addPasskey();
+    expect({ ...db.raw.prepare('select n from new_accounts').get() }).toEqual({ n: 1 });
+    db.raw.exec('update new_accounts set n = 1000');
     expect((await new Browser().call('POST /v1/sign-up/options')).error).toBe('busy');
     // Someone who had already asked is refused as well, and the health check says so.
     expect(waiting).toBeTruthy();

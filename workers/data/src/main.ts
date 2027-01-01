@@ -5,12 +5,13 @@
  */
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import {
+  addFollowed,
   allDiscussions,
   clearRequests,
+  dropUnfollowed,
   removeDiscussion,
   requested,
   saveDiscussion,
-  setFollowed,
   type Item,
   type Saved,
 } from './discussions.ts';
@@ -35,7 +36,10 @@ export class Maintenance extends WorkerEntrypoint<Env> {
     return clearRequests(this.env.DB, type, id, until);
   }
   /** What at least one account follows, never whose: see followed_targets. */
-  setFollowed(list: Item[], add: boolean): Promise<void> {
-    return setFollowed(this.env.DB, list, add);
+  addFollowed(list: Item[]): Promise<void> {
+    return addFollowed(this.env.DB, list);
+  }
+  dropUnfollowed(since: number): Promise<void> {
+    return dropUnfollowed(this.env.DB, since);
   }
 }

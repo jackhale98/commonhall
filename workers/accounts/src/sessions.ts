@@ -19,6 +19,7 @@ export interface Session {
   accountId: string;
   maintainer: boolean;
   trusted: boolean;
+  /** The recovery code was used and no new one has been saved since. */
   recovering: boolean;
 }
 
@@ -40,23 +41,22 @@ const endOfDay = (at: number) => Math.ceil(at / 86_400) * 86_400;
 export async function newSession(
   db: D1Database,
   accountId: string,
-  { recovering = false, passkey }: { recovering?: boolean; passkey?: { id: string; counter: number } } = {},
+  passkey?: { id: string; counter: number },
 ): Promise<{ insert: D1PreparedStatement; setCookie: string }> {
   const token = randomToken(32);
   const at = now();
   return {
     insert: db
       .prepare(
-        `insert into sessions (token_hash, account_id, expires_at, trusted_until, recovering)
-         select ?1, ?2, ?3, ?4, ?5
-          where ?6 is null or exists (select 1 from passkeys where id = ?6 and counter = ?7)`,
+        `insert into sessions (token_hash, account_id, expires_at, trusted_until)
+         select ?1, ?2, ?3, ?4
+          where ?5 is null or exists (select 1 from passkeys where id = ?5 and counter = ?6)`,
       )
       .bind(
         await sha256(token),
         accountId,
         endOfDay(at + SESSION_SECONDS),
         at + TRUST_SECONDS,
-        recovering ? 1 : 0,
         passkey?.id ?? null,
         passkey?.counter ?? null,
       ),
@@ -71,19 +71,19 @@ export async function readSession(db: D1Database, request: Request): Promise<Ses
   const at = now();
   const row = await db
     .prepare(
-      `select s.account_id, s.trusted_until, s.recovering, a.maintainer
+      `select s.account_id, s.trusted_until, a.recovery_used, a.maintainer
          from sessions s join accounts a on a.id = s.account_id
         where s.token_hash = ? and s.expires_at > ?`,
     )
     .bind(tokenHash, at)
-    .first<{ account_id: string; trusted_until: number; recovering: number; maintainer: number }>();
+    .first<{ account_id: string; trusted_until: number; recovery_used: number; maintainer: number }>();
   if (!row) return null;
   return {
     tokenHash,
     accountId: row.account_id,
     maintainer: row.maintainer === 1,
     trusted: row.trusted_until > at,
-    recovering: row.recovering === 1,
+    recovering: row.recovery_used === 1,
   };
 }
 
@@ -99,6 +99,7 @@ export async function cleanUp(db: D1Database): Promise<void> {
     // Once it has passed, all it says is when someone signed in.
     db.prepare('update sessions set trusted_until = 0 where trusted_until between 1 and ?').bind(at),
     db.prepare('delete from challenges where expires_at <= ?').bind(at),
+    db.prepare('delete from new_accounts where day < ?').bind(new Date(at * 1000).toISOString().slice(0, 10)),
     db.prepare('delete from maintainer_log where at <= ?').bind(at - 365 * 86_400),
   ]);
 }

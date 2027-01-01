@@ -282,7 +282,9 @@ async function fromPage(env: Env, url: URL, request: Request): Promise<Response>
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return bad('body must be a JSON object');
   if (!asking) return json(await feed(env.DB, body as Record<string, unknown>));
-  return (await askFor(env.DB, body as Record<string, unknown>)) === 'ok' ? json({ ok: true }) : tooMany();
+  const asked = await askFor(env.DB, body as Record<string, unknown>);
+  if (asked === 'unknown') return json({ error: 'not found' }, 404);
+  return asked === 'ok' ? json({ ok: true }) : tooMany();
 }
 
 export default {

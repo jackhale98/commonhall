@@ -11,7 +11,7 @@ with a fixed list.
 | --- | --- | --- |
 | A random account number | Ties the rest together | Means nothing elsewhere |
 | Each passkey's id and public key, a use count, and the day it was added | To check a sign-in; the day tells passkeys apart | A public key can't be used to sign in. The first one's day is the day the account was made |
-| A hash of the recovery code | To let someone back in | The code is 160 random bits, too many to guess from its hash |
+| A hash of the recovery code, and of a newer one until its owner says they saved it; whether the code was used since | To let someone back in, and to remind them to save a code | The code is 160 random bits, too many to guess from its hash |
 | Hashes of open sessions, with the day each ends | To stay signed in | The hash can't be used as a cookie. The day is 30 days after signing in; for up to an hour or so after a passkey is used, its time is there too |
 | What the account follows | The feed | **The most sensitive thing here**: it shows interests, but not whose |
 | Whether the account is a maintainer | Discussions | Shows which random numbers are maintainers |
@@ -26,8 +26,11 @@ off, and errors log only the route and the kind of error.
 
 **Two lists leave this database**, neither saying whose they are. To show a feed, the page
 sends what the person follows to the data Worker, without the account or a cookie; the Worker
-answers and keeps nothing. And once an hour the data Worker is given the list of everything that
-anyone follows, so that no sync deletes it. It is read only by the syncs, with their token.
+answers and keeps nothing. And the data Worker is given the list of everything that
+anyone follows, so that no sync deletes it: new follows at once, and the whole list every hour, when
+what nobody follows any more is dropped. It is read only by the syncs, with their token, which keep
+a copy in Supabase. It says nothing about who or how many, but while the site has few accounts
+it is nearly their follows put together.
 
 Cloudflare itself handles every request and sees IP addresses. It also
 keeps the last 30 days of every D1 database so a mistake can be undone (Time Travel, which
@@ -50,17 +53,19 @@ someone with access to the Cloudflare account. The privacy page says so.
   deleting the account, and saving or deleting a discussion need a passkey used in the last ten
   minutes. A stolen cookie alone can't take over an account. The page sends `confirm` with
   that sign-in, so another account's passkey is refused rather than switched to.
-- **Old sessions end** when a passkey is removed, a recovery code is replaced or used.
+- **Old sessions end** when a passkey is removed, and when a recovery code is used or replaced.
 - **No account ids in requests.** Each route acts on the session's own account, so there is
   no number to change to reach someone else's.
 - **Its own database.** Only this Worker is connected to it, and it can't reach the public data
   except through a few private calls: read and write discussions, read and clear requests for
   them, and hand over the list of followed items.
-- **Limits.** Per client: 20 sign-in requests and 120 others a minute, and 5 new accounts a
+- **Limits.** Per client: 20 sign-in requests and 120 others a minute, 30 changes to follows, and 3 new accounts a
   minute for a wider network (approximate, in each Cloudflare location). 10 passkeys and 500
-  follows an account. Asking for a discussion, which the data Worker answers without an account:
-  10 a minute per client and 300 an hour in all, kept 180 days. 1,000 new passkeys a day in all, after which nobody can join until the
-  next day (UTC) and `/health` fails, so a script using them up is noticed.
+  follows an account. Asking for a discussion, which the data Worker answers without an account: 4 a minute
+  per client, 300 an hour and 1,000 a day in all, kept 180 days, and only about something the
+  public data has. 1,000 new accounts a day in all, after which nobody can join until the
+  next day (UTC) and `/health` fails. One network needs about six hours to use them up, so a script
+  that does is noticed rather than prevented.
 - **A different Pol.is id in each discussion**, so Pol.is can't put one person's views on
   several topics together.
 
@@ -78,7 +83,10 @@ review in October 2026 did both in a real browser. So:
 ## Recovery
 
 Signing up shows a recovery code once. It signs its owner back in, signs out everywhere
-else, ends maintainer rights, and is replaced when they add a new passkey. Someone who loses every passkey and the
+else, ends maintainer rights, and is replaced when they add a new passkey. A new code takes the old
+one's place only when its owner presses "I've saved it"; until then both work, so a lost connection
+or a closed page can't leave them with a dead code. The account page says so when no code was ever
+saved. Someone who loses every passkey and the
 code loses the account: with no email address, nobody can prove whose it was. Most phones
 and password managers copy passkeys between a person's devices, and the account page
 suggests a second one.

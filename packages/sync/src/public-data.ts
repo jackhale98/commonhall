@@ -107,8 +107,12 @@ export async function sendPublicData(
     return cursor;
   }
 
-  // First, so a long queue never delays it.
-  await fetchKept(sql, client);
+  // First, so a long queue never delays it. A failure keeps the old list, and is reported once
+  // the data has been sent.
+  const keptFailed = await fetchKept(sql, client).then(
+    () => null,
+    (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+  );
 
   let sent = 0;
   while (!run.outOfTime()) {
@@ -144,5 +148,6 @@ export async function sendPublicData(
   const [late] = await sql`
     select 1 from private.public_data_queue where queued_at < now() - ${LATE}::interval limit 1`;
   if (late) throw new Error(`changes to public data have waited over ${LATE} to reach D1 (${left} left)`);
+  if (keptFailed) throw new Error(`could not read what people follow: ${keptFailed.message}`, { cause: keptFailed });
   return cursor;
 }

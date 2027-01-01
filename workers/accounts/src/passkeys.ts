@@ -12,7 +12,7 @@ import { newSession, now, requireTrust, type Session } from './sessions.ts';
 
 const CHALLENGE_SECONDS = 5 * 60;
 export const MAX_PASSKEYS = 10;
-/** New passkeys a day, all accounts together: a brake on scripts that make accounts. */
+/** New accounts a day, all together: a brake on scripts. The database holds to it (new_accounts). */
 export const MAX_NEW_A_DAY = 1000;
 
 export interface Outcome {
@@ -98,7 +98,7 @@ async function checkRegistration(env: Env, body: Record<string, unknown>, purpos
 
 type Credential = Awaited<ReturnType<typeof checkRegistration>>['credential'];
 
-/** Holds the per-account and per-day limits in the statement itself, so two at once can't pass both. */
+/** Holds the limit per account in the statement itself, so two at once can't pass it. */
 const insertPasskey = (env: Env, accountId: string, c: Credential) =>
   env.DB.prepare(
     `insert into passkeys (id, account_id, public_key, counter, added_on)
@@ -106,11 +106,9 @@ const insertPasskey = (env: Env, accountId: string, c: Credential) =>
       where (select count(*) from passkeys where account_id = ?2) < ?6`,
   ).bind(c.id, accountId, base64url(c.publicKey), c.counter, today(), MAX_PASSKEYS);
 
-/** Whether today's new passkeys are used up. /health reports it, as nobody can join then. */
+/** Whether as many accounts as a day allows were made today. /health reports it: nobody can join then. */
 export async function dayIsFull(env: Env): Promise<boolean> {
-  const row = await env.DB.prepare('select count(*) as n from passkeys where added_on = ?')
-    .bind(today())
-    .first<{ n: number }>();
+  const row = await env.DB.prepare('select n from new_accounts where day = ?').bind(today()).first<{ n: number }>();
   return (row?.n ?? 0) >= MAX_NEW_A_DAY;
 }
 
@@ -130,10 +128,20 @@ export async function signUp(env: Env, body: Record<string, unknown>): Promise<O
   const code = recoveryCode();
   const session = await newSession(env.DB, accountId);
   await env.DB.batch([
-    env.DB.prepare('insert into accounts (id, recovery_hash) values (?, ?)').bind(accountId, await recoveryHash(code)),
+    env.DB.prepare('insert into new_accounts (day, n) values (?, 1) on conflict (day) do update set n = n + 1').bind(
+      today(),
+    ),
+    env.DB.prepare('insert into accounts (id, new_recovery_hash) values (?, ?)').bind(
+      accountId,
+      await recoveryHash(code),
+    ),
     insertPasskey(env, accountId, credential),
     session.insert,
-  ]);
+  ]).catch(async (error: unknown) => {
+    // Another sign-up may have taken the day's last place meanwhile.
+    await checkDailyLimit(env);
+    throw error;
+  });
   return { body: { recoveryCode: code }, setCookie: session.setCookie };
 }
 
@@ -166,9 +174,7 @@ export async function signIn(env: Env, body: Record<string, unknown>, current: S
   if (!result?.verified) throw refused();
   if (body.confirm === true && current?.accountId !== stored.account_id)
     throw new Refusal(409, 'other_account', 'That passkey is for a different account. Use one of this account’s.');
-  const session = await newSession(env.DB, stored.account_id, {
-    passkey: { id: response.id, counter: stored.counter },
-  });
+  const session = await newSession(env.DB, stored.account_id, { id: response.id, counter: stored.counter });
   const [opened] = await env.DB.batch([
     session.insert,
     env.DB.prepare('update passkeys set counter = ? where id = ?').bind(
@@ -184,19 +190,21 @@ export async function signIn(env: Env, body: Record<string, unknown>, current: S
 
 /**
  * Get back in with the recovery code. Signs out everywhere else. The code keeps working
- * until a new passkey is added, so losing the connection here doesn't lose the account.
+ * until a new one is saved, so losing the connection here doesn't lose the account.
  * It ends maintainer rights: a code found on paper must not be able to publish.
  */
 export async function recover(env: Env, body: Record<string, unknown>): Promise<Outcome> {
   const hash = isText(body.code) && body.code.length <= 100 ? await recoveryHash(body.code) : null;
   const account =
     hash &&
-    (await env.DB.prepare('select id from accounts where recovery_hash = ?').bind(hash).first<{ id: string }>());
+    (await env.DB.prepare('select id from accounts where recovery_hash = ?1 or new_recovery_hash = ?1')
+      .bind(hash)
+      .first<{ id: string }>());
   if (!account) throw new Refusal(400, 'wrong_code', 'That recovery code isn’t right.');
-  const session = await newSession(env.DB, account.id, { recovering: true });
+  const session = await newSession(env.DB, account.id);
   await env.DB.batch([
     env.DB.prepare('delete from sessions where account_id = ?').bind(account.id),
-    env.DB.prepare('update accounts set maintainer = 0 where id = ?').bind(account.id),
+    env.DB.prepare('update accounts set maintainer = 0, recovery_used = 1 where id = ?').bind(account.id),
     session.insert,
   ]);
   return { body: {}, setCookie: session.setCookie };
@@ -218,34 +226,45 @@ export async function addPasskeyOptions(env: Env, session: Session) {
 
 const tooMany = () => new Refusal(409, 'too_many', `You can have ${MAX_PASSKEYS} passkeys. Remove one first.`);
 
-/** Add a passkey. After a recovery it also replaces the recovery code that was used. */
+/** Add a passkey. After a recovery it also gives a new recovery code for the one that was used. */
 export async function addPasskey(env: Env, session: Session, body: Record<string, unknown>) {
   requireTrust(session);
   const { accountId, credential } = await checkRegistration(env, body, 'add');
   if (accountId !== session.accountId) throw refused();
   const added = await insertPasskey(env, accountId, credential).run();
   if (!added.meta?.changes) throw tooMany();
-  if (!session.recovering) return {};
-  const code = await newRecoveryCode(env, session);
-  return code;
+  return session.recovering ? newRecoveryCode(env, session) : {};
 }
 
-/** Replace the recovery code. Every other session ends, in case the old code opened it. */
+/** Make a recovery code. The one before works until this one is known to be saved. */
 export async function newRecoveryCode(env: Env, session: Session) {
   requireTrust(session);
   const code = recoveryCode();
-  await env.DB.batch([
-    env.DB.prepare('update accounts set recovery_hash = ? where id = ?').bind(
-      await recoveryHash(code),
-      session.accountId,
-    ),
-    env.DB.prepare('update sessions set recovering = 0 where token_hash = ?').bind(session.tokenHash),
-    env.DB.prepare('delete from sessions where account_id = ? and token_hash <> ?').bind(
-      session.accountId,
-      session.tokenHash,
-    ),
-  ]);
+  await env.DB.prepare('update accounts set new_recovery_hash = ? where id = ?')
+    .bind(await recoveryHash(code), session.accountId)
+    .run();
   return { recoveryCode: code };
+}
+
+/**
+ * Its owner says they saved the new code, and shows it: the one before stops working, and
+ * every other session ends, in case the old code opened it.
+ */
+export async function savedRecoveryCode(env: Env, session: Session, body: Record<string, unknown>) {
+  const hash = isText(body.code) && body.code.length <= 100 ? await recoveryHash(body.code) : null;
+  const [saved] = await env.DB.batch([
+    env.DB.prepare(
+      `update accounts set recovery_hash = new_recovery_hash, new_recovery_hash = null, recovery_used = 0
+        where id = ? and new_recovery_hash = ?`,
+    ).bind(session.accountId, hash),
+    env.DB.prepare(
+      `delete from sessions where account_id = ?1 and token_hash <> ?2
+          and exists (select 1 from accounts where id = ?1 and recovery_hash = ?3)`,
+    ).bind(session.accountId, session.tokenHash, hash),
+  ]);
+  if (!saved?.meta?.changes)
+    throw new Refusal(409, 'wrong_code', 'A newer code has been made since. Please make another one.');
+  return {};
 }
 
 /** Remove a passkey, but never the last one. Every other session ends, in case it was stolen. */

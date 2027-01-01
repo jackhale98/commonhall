@@ -94,8 +94,9 @@ view expressed. Check open discussions at least daily.
 Asking needs no account and isn't tied to one. The browser makes a random number for each item
 it asks about and keeps it in local storage (`commonhall-asked`); the data Worker stores that
 number with the item and the time, and nothing else, for 180 days. So a request counts once, can
-be taken back, and can't be matched with the same person's other requests. Ten a minute are
-accepted from one network and 300 an hour from everyone. The admin page's
+be taken back, and can't be matched with the same person's other requests. Four a minute are
+accepted from one network, and 300 an hour and 1,000 a day from everyone, and only for items in
+the public data. The admin page's
 **People asked about** list leaves out items that already have a
 discussion (those are folded below it). **Remove** clears an item's requests, for tests and
 items that won't get a discussion; nobody is told, and it comes back if someone asks again.

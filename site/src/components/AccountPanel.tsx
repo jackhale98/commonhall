@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
+  AccountError,
   account,
   accountChanged,
   call,
@@ -15,6 +16,7 @@ import { count, formatDate } from '../lib/format';
 import {
   accountMessage,
   addPasskey,
+  codeSaved,
   confirmed,
   dropPasskey,
   isCancel,
@@ -77,7 +79,12 @@ export default function AccountPanel() {
     try {
       await step();
     } catch (e) {
-      if (!isCancel(e)) {
+      if (needsCodeAgain(e)) {
+        setNotice(
+          'It’s been more than ten minutes, so please enter your recovery code again. If you have a passkey that works, go back and sign in with it instead.',
+        );
+        setPhase('recovering');
+      } else if (!isCancel(e)) {
         setError(accountMessage(e));
         top.current?.scrollIntoView({ block: 'nearest' });
       }
@@ -87,6 +94,13 @@ export default function AccountPanel() {
       setBusy(false);
     }
   }
+
+  /**
+   * After getting in with the recovery code there may be no passkey to confirm with, so a
+   * passkey prompt would lead nowhere.
+   */
+  const sure = <T,>(action: () => Promise<T>) => (who?.recovering ? action() : confirmed(action));
+  const needsCodeAgain = (e: unknown) => who?.recovering && e instanceof AccountError && e.code === 'confirm';
 
   const show = (text: string, first: boolean) => {
     setCode({ text, first });
@@ -113,7 +127,7 @@ export default function AccountPanel() {
   };
   const add = () =>
     run(async () => {
-      const fresh = await addPasskey();
+      const fresh = await sure(addPasskey);
       if (fresh) return show(fresh, false);
       await reload();
       setNotice('Passkey added. It can sign you in from now on.');
@@ -121,14 +135,14 @@ export default function AccountPanel() {
   const remove = (id: string) =>
     run(async () => {
       if (!window.confirm('Remove this passkey? It stops working here, and your other devices are signed out.')) return;
-      await confirmed(() => call('passkeys/remove', { id }));
+      await sure(() => call('passkeys/remove', { id }));
       void dropPasskey(id);
       await reload();
       setNotice('Passkey removed.');
     });
   const newCode = () =>
     run(async () => {
-      const { recoveryCode } = await confirmed(() => call<{ recoveryCode: string }>('recovery-code', {}));
+      const { recoveryCode } = await sure(() => call<{ recoveryCode: string }>('recovery-code', {}));
       show(recoveryCode, false);
     });
   const signOut = (everywhere: boolean) =>
@@ -142,7 +156,7 @@ export default function AccountPanel() {
     run(async () => {
       if (!window.confirm('Delete your account and everything you follow? This can’t be undone.')) return;
       const passkeys = who?.passkeys ?? [];
-      await confirmed(() => call('account/delete', {}));
+      await sure(() => call('account/delete', {}));
       for (const p of passkeys) void dropPasskey(p.id);
       markSignedOut();
       setWho(null);
@@ -173,11 +187,18 @@ export default function AccountPanel() {
       <RecoveryCode
         code={code.text}
         first={code.first}
-        onDone={() => {
-          setCode(null);
-          accountChanged();
-          void run(() => settle(code.first));
-        }}
+        error={error}
+        busy={busy}
+        onDone={() =>
+          run(async () => {
+            await codeSaved(code.text);
+            setCode(null);
+            setPhase('loading');
+            accountChanged();
+            // Saved, so nothing is lost by starting over if the account can't be read just now.
+            await settle(code.first).catch(() => window.location.reload());
+          })
+        }
       />
     );
 
@@ -276,8 +297,17 @@ export default function AccountPanel() {
       {messages}
       {who.recovering && (
         <p class="notice">
-          <strong>You got in with your recovery code.</strong> Add a passkey on this device now. You’ll get a new code,
-          and the old one stops working.
+          <strong>You got in with your recovery code.</strong> Add a passkey on this device now. You’ll get a new code
+          to replace the one you used.
+        </p>
+      )}
+      {!who.recovering && !who.codeSaved && (
+        <p class="notice">
+          <strong>You haven’t saved a recovery code.</strong> Without one, losing your passkey means losing this
+          account.{' '}
+          <button type="button" class="link-button" onClick={newCode} disabled={busy}>
+            Make one now
+          </button>
         </p>
       )}
       <div class="card stack">

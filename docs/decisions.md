@@ -2916,12 +2916,16 @@ where requests are stored.
 - **The syncs still can't delete what people follow** (CLAUDE.md rule 5). `sync-public-data`
   first asks the data Worker what is followed, discussed or asked about, and keeps the answer in
   `private.kept_targets`, which the jobs that delete check. If the question fails, the old list
-  stays and the job reports the failure. Following an item hands it over at once; stopping,
-  within the hour.
+  stays, the data still goes, and the job reports the failure. Following an item hands it over at
+  once; stopping, within the hour. Only items the public data has are listed, so made-up ids can't
+  fill either database.
 - **Follows no longer give an item a prebuilt page**, only discussions do. Anyone can make
   accounts, so follows could grow the site; followed items open through the shared page.
 - **The browser can't see its own session**, so it keeps a note that there is one. Without the
   note, pages ask the accounts Worker nothing. With a wrong one, one request corrects it.
+- **A recovery code is replaced only once its owner says the new one is saved.** Replacing it when
+  it was made would have left anyone whose connection dropped with a dead code on paper, and no
+  other way in.
 - **Both Workers deploy from one workflow**, the data Worker first, because the accounts Worker
   calls it. `POLIS_KEY` is uploaded with the code.
 - **The health check asks each Worker's `/health`**, which fails when its hourly clean-up stopped

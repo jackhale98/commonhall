@@ -1,7 +1,20 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-/** A new recovery code, shown this once. Leaving needs a deliberate press. */
-export default function RecoveryCode({ code, first, onDone }: { code: string; first: boolean; onDone: () => void }) {
+interface Props {
+  code: string;
+  first: boolean;
+  error: string;
+  busy: boolean;
+  onDone: () => void;
+}
+
+/** A new recovery code, shown this once. The browser asks before the page is left. */
+export default function RecoveryCode({ code, first, error, busy, onDone }: Props) {
+  useEffect(() => {
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, []);
   const [copied, setCopied] = useState('');
   const copy = () =>
     navigator.clipboard.writeText(code).then(
@@ -28,9 +41,18 @@ export default function RecoveryCode({ code, first, onDone }: { code: string; fi
           {copied}
         </span>
       </p>
-      {!first && <p class="small muted">The old code no longer works, and your other devices are signed out.</p>}
+      {!first && (
+        <p class="small muted">
+          When you press the button below, any older code stops working and your other devices are signed out.
+        </p>
+      )}
+      {error && (
+        <p class="notice error" role="alert">
+          {error}
+        </p>
+      )}
       <p>
-        <button type="button" class="primary" onClick={onDone}>
+        <button type="button" class="primary" onClick={onDone} disabled={busy}>
           I’ve saved it
         </button>
       </p>

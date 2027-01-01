@@ -87,13 +87,14 @@ export async function signIn(confirm = false): Promise<void> {
 
 /** Add a passkey. After a recovery it returns the new recovery code. */
 export async function addPasskey(): Promise<string | null> {
-  return confirmed(async () => {
-    const response = await create(await call<CreateOptions>('passkeys/options', {}));
-    const { recoveryCode } = await call<{ recoveryCode?: string }>('passkeys', { response });
-    accountChanged();
-    return recoveryCode ?? null;
-  });
+  const response = await create(await call<CreateOptions>('passkeys/options', {}));
+  const { recoveryCode } = await call<{ recoveryCode?: string }>('passkeys', { response });
+  accountChanged();
+  return recoveryCode ?? null;
 }
+
+/** Say that a new recovery code is saved, which ends the one before. */
+export const codeSaved = (code: string) => call('recovery-code/saved', { code });
 
 /** Get back in with the recovery code. */
 export async function recover(code: string): Promise<void> {
