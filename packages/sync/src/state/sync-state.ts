@@ -98,6 +98,8 @@ export const STATES = [
 
 /** Session dates are read once a day (one request for every state), so a session's start and end show soon after Open States records them. */
 const SESSIONS_EVERY_MS = 24 * 3_600_000;
+/** Sooner when a state has none: it was missing from the last list. */
+const SESSIONS_RETRY_MS = 3 * 3_600_000;
 /** How often a loaded state (other than a first-class one) is checked for changes. */
 const CATCH_UP_EVERY_MS = 20 * 3_600_000;
 
@@ -115,12 +117,30 @@ export interface StateBillsCursor {
   stopAt?: string;
   /** When Open States' count of the session's bills was last recorded (state_bill_counts). */
   totalAt?: string;
+  /** The last turn left pages unread, so the next run goes on with it. */
+  more?: boolean;
+  /** When the session was last read again because bills were missing. */
+  rereadAt?: string;
   /** First-class states: the stored bills carry their detail (histories, roll calls). */
   detail?: boolean;
 }
 
 /** Open States' count of a session's bills is recorded about weekly per state (one request). */
 const TOTAL_EVERY_MS = 7 * 86_400_000;
+
+/** A session short of bills is read again at most this often: the gap may be Open States' own. */
+const REREAD_EVERY_MS = 30 * 86_400_000;
+/** Bills short before a session is read again (and at least 1%): a few come and go upstream. */
+const REREAD_SHORT = 20;
+
+/** How many bills we lack of those Open States last counted in a state's session, and its count. */
+async function billsShort(sql: JobRun<StateCursor>['sql'], state: string, session: string) {
+  const [row] = await sql<{ total: number; held: number }[]>`
+    select c.reported_total::int as total,
+           (select count(*)::int from public.state_bills b where b.state = c.state and b.session = c.session) as held
+      from public.state_bill_counts c where c.state = ${state} and c.session = ${session}`;
+  return { short: row ? Math.max(0, row.total - row.held) : 0, total: row?.total ?? 0 };
+}
 
 /** Record how many bills Open States lists for a state's session, for the coverage line. */
 async function recordTotal(sql: JobRun<StateCursor>['sql'], state: string, session: string, total: number | undefined) {
@@ -518,11 +538,11 @@ export function billRound(first: string[], others: string[]): string[] {
 }
 
 async function refreshSessions(sql: Sql, client: OpenStatesClient, cursor: StateCursor, now: Date): Promise<number> {
-  const result = await client.jurisdictions();
+  const jurisdictions = await client.jurisdictions();
   let written = 0;
   const sessions = { ...(cursor.sessions ?? {}) };
   const bills = { ...(cursor.bills ?? {}) };
-  for (const j of result.results) {
+  for (const j of jurisdictions) {
     const state = jurisdictionToState(j.id);
     if (!state || !STATES.includes(state)) continue;
     const all = j.legislative_sessions ?? [];
@@ -627,7 +647,9 @@ async function billPage(
     done =
       result.results.length === 0 ||
       page >= (result.pagination?.max_page ?? 1) ||
-      Boolean(bc.stopAt && oldest && oldest < bc.stopAt);
+      Boolean(bc.stopAt && oldest && oldest < bc.stopAt) ||
+      // Read again for missing bills: stop once they are all here.
+      Boolean(bc.rereadAt && (await billsShort(run.sql, state, session)).short === 0);
     if (done) {
       // Loaded: from now on, catch up from the newest bill seen when the load began.
       bc.filled = true;
@@ -672,7 +694,19 @@ async function billPage(
       // A full page sharing one timestamp: step through pages at this timestamp.
       bc.page = page + 1;
     }
+    const reread = bc.rereadAt ? Date.parse(bc.rereadAt) : 0;
+    if (done && now.getTime() - reread > REREAD_EVERY_MS) {
+      const { short, total } = await billsShort(run.sql, state, session);
+      if (short > Math.max(REREAD_SHORT, total / 100)) {
+        run.log('sync-state: reading the session again for missing bills', { state, short });
+        bc.rereadAt = now.toISOString();
+        bc.filled = false;
+        bc.backPage = 1;
+        done = false;
+      }
+    }
   }
+  bc.more = !done;
   bc.lastRun = now.toISOString();
   cursor.bills = { ...(cursor.bills ?? {}), [state]: bc };
   await run.checkpoint(cursor);
@@ -680,6 +714,16 @@ async function billPage(
 }
 
 export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOptions): Promise<StateCursor> {
+  const cursor = await readStates(run, options);
+  // After the other states' bills, so one missing state doesn't stop them.
+  // (With the day's requests spent before the first list, there is nothing to check yet.)
+  const { sessions } = cursor;
+  const missing = sessions ? (options.states ?? STATES).filter((state) => !sessions[state]) : [];
+  if (missing.length > 0) throw new Error(`Open States listed no session for ${missing.join(', ')}`);
+  return cursor;
+}
+
+async function readStates(run: JobRun<StateCursor>, options: SyncStateOptions): Promise<StateCursor> {
   const { client, stateData } = options;
   const now = options.now ?? (() => new Date());
   const cursor: StateCursor = structuredClone(run.cursor ?? {});
@@ -687,7 +731,9 @@ export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOpt
 
   try {
     const checked = cursor.sessionsCheckedAt ? new Date(cursor.sessionsCheckedAt).getTime() : 0;
-    if (now().getTime() - checked > SESSIONS_EVERY_MS || !cursor.sessions) {
+    const complete = (options.states ?? STATES).every((state) => cursor.sessions?.[state]);
+    const every = complete ? SESSIONS_EVERY_MS : SESSIONS_RETRY_MS;
+    if (now().getTime() - checked > every || !cursor.sessions) {
       run.rowsWritten += await refreshSessions(run.sql, client, cursor, now());
       await run.checkpoint(cursor);
     }
@@ -703,6 +749,7 @@ export async function syncStates(run: JobRun<StateCursor>, options: SyncStateOpt
         const bc = cursor.bills?.[st];
         return (
           bc?.filled &&
+          !bc.more &&
           !FIRST_CLASS_STATES.includes(st) &&
           bc.lastRun &&
           now().getTime() - new Date(bc.lastRun).getTime() < CATCH_UP_EVERY_MS

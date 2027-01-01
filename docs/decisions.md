@@ -2931,3 +2931,25 @@ where requests are stored.
 - **The health check asks each Worker's `/health`**, which fails when its hourly clean-up stopped
   or, for accounts, when nobody can join.
 - supabase-js is gone from the site, and with it the only place a script could read a session.
+
+## 151. State bills: every state, and gaps that close themselves
+
+On January 1, 2027 Washington, West Virginia, Wisconsin and Wyoming had legislators but no
+bills, and six states held 3% to 30% fewer bills than Open States counts.
+
+- **The list of states has more than one page.** Open States lists the territories with the
+  states, 52 to a page, so the last four in the alphabet were on page two, which nothing read.
+  The sync now reads every page (one more request a day). A state with no session fails the
+  job, after the other states' bills, so the health check says so; the list is then asked for
+  again every three hours.
+- **A catch-up cut short goes on the next hour.** Every page marked the state as checked, so
+  the rest waited most of a day.
+- **A session with a gap is read again.** When a loaded state holds at least 20 and 1% fewer
+  bills than Open States last counted, its session is read once more, newest first, until the
+  count is met. At most once in 30 days per state, since Open States can count bills it doesn't
+  list. These bills make no "new bill" entries in the feed. Why the gaps in Missouri, Montana
+  and South Carolina arose is not known; this closes them whatever the cause.
+- **Cost.** One time: about 450 requests for the four states' sessions and at most 2,900 for
+  the gaps (New York, Illinois and New Jersey hold most), from the same daily budget (450, less
+  the share for address lookups). Sync used well under half of it. Postgres gains at most about
+  15,000 bills, 16 MB, less what ends with the sessions that turn over in January.
