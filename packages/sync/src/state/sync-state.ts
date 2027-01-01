@@ -322,6 +322,16 @@ export function stateLegislatorRow(person: OSPerson): Record<string, unknown> | 
   };
 }
 
+/**
+ * When a change belongs in the feed. States date some actions ahead ("Effective 3/12/28", bills
+ * filed for a session that hasn't opened); those are news when we learn of them, not on top of
+ * the feed until that day comes.
+ */
+function eventTime(date: unknown, now = new Date()): string {
+  const noon = date ? `${String(date)}T12:00:00.000Z` : null;
+  return noon && Date.parse(noon) < now.getTime() + 86_400_000 ? noon : now.toISOString();
+}
+
 function stateBillEvents(
   row: Record<string, unknown>,
   previous: { latest_action_date: string | null; latest_action_text: string | null } | undefined,
@@ -337,7 +347,7 @@ function stateBillEvents(
       kind: 'new_bill',
       member_type: row.primary_sponsor_id ? 'state_legislator' : null,
       member_id: (row.primary_sponsor_id as string | null) ?? null,
-      occurred_at: row.first_action_date ? `${row.first_action_date}T12:00:00.000Z` : new Date().toISOString(),
+      occurred_at: eventTime(row.first_action_date),
       summary: `${label} introduced: ${row.title}`,
       payload,
       dedupe_key: `state_new:${row.id}`,
@@ -354,7 +364,7 @@ function stateBillEvents(
       kind: 'action',
       member_type: null,
       member_id: null,
-      occurred_at: row.latest_action_date ? `${row.latest_action_date}T12:00:00.000Z` : new Date().toISOString(),
+      occurred_at: eventTime(row.latest_action_date),
       summary: `${label}: ${row.latest_action_text}`,
       payload: { ...payload, text: row.latest_action_text, action_date: row.latest_action_date },
       dedupe_key: `state_action:${row.id}:${row.latest_action_date ?? ''}:${hash(String(row.latest_action_text))}`,
